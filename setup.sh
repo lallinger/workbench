@@ -176,7 +176,7 @@ function helm_install() {
   else
     $_WGET https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3
     $USE_SUDO chmod +x get-helm-3
-    ./get-helm-3
+    $USE_SUDO bash -c "./get-helm-3"
     $USE_SUDO rm get-helm-3
   fi
 
@@ -1371,7 +1371,7 @@ function miscelanious_install() {
   mkdir -p $FONT_FOLDER
   cat $FONT_FOLDER/$FONT_NAME >/dev/null ||
     (tmpdir="$(mktemp -d)" &&
-      $_WGET https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip -O $tmpdir &&
+      $_WGET https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip -O $tmpdir/JetBrainsMono.zip &&
       unzip $tmpdir/JetBrainsMono.zip -d $tmpdir/fonts &&
       mv -f $tmpdir/fonts/JetBrainsMonoNerdFont-Regular.ttf $FONT_FOLDER/$FONT_NAME &&
       rm -rf $tmpdir)
