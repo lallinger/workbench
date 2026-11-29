@@ -1102,6 +1102,16 @@ function opencode_install() {
   $USE_SUDO npm install -g --allow-scripts=@opencode/cli
   $USE_SUDO npm i -g opencode-ai/cli
 
+  if [[ ! -f $HOME/.config/opencode/opencode.json ]]; then
+    mkdir -p $HOME/.config/opencode
+    echo '{
+  "$schema": "https://opencode.ai/config.json",
+  "permission": {
+    "*": "ask"
+  }
+}' >$HOME/.config/opencode/opencode.json
+  fi
+
   opencode --version
 }
 
