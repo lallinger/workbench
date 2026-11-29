@@ -85,7 +85,7 @@ function prepare() {
 function terraform_install() {
   log_red "Installing terraform"
 
-  VERSION=$($_CURL https://api.github.com/repos/hashicorp/terraform/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/hashicorp/terraform/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
   if [[ "$(terraform version | sed -n 's/^Terraform v//p')" == "$VERSION" ]]; then
     echo "terraform $VERSION already installed, skipping download"
   else
@@ -145,7 +145,7 @@ export TF_VAR_portainer_endpoint=\$TF_VAR_portainer_endpoint" # -> set via .secu
 function kustomize_install() {
   log_red "Installing kustomize"
 
-  TAG=$($_CURL https://api.github.com/repos/kubernetes-sigs/kustomize/releases | jq -r '[.[] | select(.prerelease == false)] | [.[] | select(.tag_name | contains("kustomize"))] | .[0].tag_name')
+  TAG=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/kubernetes-sigs/kustomize/releases | jq -r '[.[] | select(.prerelease == false)] | [.[] | select(.tag_name | contains("kustomize"))] | .[0].tag_name')
   if [[ "$(kustomize version --short 2>/dev/null | sed 's/.*{\([^ ]*\).*/\1/')" == "$TAG" ]]; then
     echo "kustomize $TAG already installed, skipping download"
   else
@@ -157,7 +157,7 @@ function kustomize_install() {
       popd
       rm -rf kustomize
     else
-      $_CURL "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash -
+      $_CURL -H "Authorization: Bearer $GITHUB_TOKEN" "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash -
       $USE_SUDO mv -f kustomize $BIN_PATH
     fi
   fi
@@ -340,7 +340,7 @@ function krew_install() {
     return
   fi
 
-  VERSION=$($_CURL https://api.github.com/repos/kubernetes-sigs/krew/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/kubernetes-sigs/krew/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
   if [[ "$($(find "$HOME" -iname krew -type f 2>/dev/null | head -1) version 2>/dev/null | sed -n 's/GitTag[[:space:]]*v//p')" == "$VERSION" ]]; then
     echo "krew $VERSION already installed, skipping download"
   else
@@ -416,7 +416,7 @@ function k9s_install() {
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y k9s
   else
-    VERSION=$($_CURL https://api.github.com/repos/derailed/k9s/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+    VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/derailed/k9s/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
     if [[ "$(k9s version 2>/dev/null | sed -n 's/^Version *//p')" == "$VERSION" ]]; then
       echo "k9s $VERSION already installed, skipping download"
     else
@@ -524,7 +524,7 @@ function docker_install() {
   log_red "Installing docker"
 
   if [[ "$TERMUX" == "true" ]]; then
-    VERSION=$($_CURL https://api.github.com/repos/moby/buildkit/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+    VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/moby/buildkit/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
     if [[ "$(buildctl --version 2>/dev/null | sed 's/.*v\([0-9.]*\).*/\1/')" == "$VERSION" ]]; then
       echo "buildctl $VERSION already installed, skipping download"
     else
@@ -566,7 +566,7 @@ function kubectl_neat_install() {
   log_red "Installing kubectl-neat"
 
   if [[ "$TERMUX" == "true" ]]; then
-    VERSION=$($_CURL https://api.github.com/repos/itaysk/kubectl-neat/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+    VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/itaysk/kubectl-neat/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
     if [[ "$(kubectl-neat version 2>/dev/null | sed 's/.* //')" == "$VERSION" ]]; then
       echo "kubectl-neat $VERSION already installed, skipping download"
     else
@@ -587,7 +587,7 @@ function kubectl_neat_install() {
 function kyverno_install() {
   log_red "Installing kyverno"
 
-  VERSION=$($_CURL https://api.github.com/repos/kyverno/kyverno/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/kyverno/kyverno/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
   F_ARCH=$OS_ARCH
   if [[ "$F_ARCH" == "aarch64" ]]; then
     # kyverno using arch inconsistently with other tools..
@@ -612,7 +612,7 @@ function kyverno_install() {
 function istioctl_install() {
   log_red "Installing istioctl"
 
-  VERSION=$($_CURL https://api.github.com/repos/istio/istio/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/istio/istio/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
   if [[ "$(istioctl version --remote=false 2>/dev/null | sed -n 's/^.*version: //p')" == "$VERSION" ]]; then
     echo "istioctl $VERSION already installed, skipping download"
   else
@@ -630,12 +630,14 @@ function istioctl_install() {
 function mc_install() {
   log_red "Installing mc"
 
-  VERSION=$($_CURL https://api.github.com/repos/minio/mc/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/minio/mc/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name')
   if [[ "$(mc --version 2>/dev/null | sed -n 's/^mc version \(.*\) (.*)/\1/p')" == "$VERSION" ]]; then
     echo "mc $VERSION already installed, skipping download"
   else
+    echo test
     tmpdir="$(mktemp -d)"
-    $_WGET https://dl.min.io/client/mc/release/linux-$PKG_ARCH/mc -O "$tmpdir/mc"
+    wget https://dl.min.io/client/mc/release/linux-$PKG_ARCH/mc -O "$tmpdir/mc"
+    echo test2
     chmod +x "$tmpdir/mc"
     $USE_SUDO mv "$tmpdir/mc" $BIN_PATH
     rm -rf "$tmpdir"
@@ -643,13 +645,14 @@ function mc_install() {
 
   export SHELL=/bin/bash # ensure shell for docker
   mc --autocompletion
+  echo test3
   mc --version
 }
 
 function yq_install() {
   log_red "Installing yq"
 
-  VERSION=$($_CURL https://api.github.com/repos/mikefarah/yq/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/mikefarah/yq/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
   if [[ "$(yq --version 2>/dev/null | sed -n 's/^.*version v//p')" == "$VERSION" ]]; then
     echo "yq $VERSION already installed, skipping download"
   else
@@ -669,7 +672,7 @@ function yq_install() {
 function ccat_install() {
   log_red "Installing ccat"
 
-  VERSION=$($_CURL https://api.github.com/repos/batmac/ccat/releases | jq -r '.[0].tag_name' | sed 's/v//g')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/batmac/ccat/releases | jq -r '.[0].tag_name' | sed 's/v//g')
   if [[ "$(ccat --version 2>/dev/null | sed 's/.*v\([0-9.]*\).*/\1/')" == "$VERSION" ]]; then
     echo "ccat $VERSION already installed, skipping build"
   else
@@ -705,7 +708,7 @@ function talosctl_install() {
     MODIFIER="$USE_SUDO"
   fi
 
-  VERSION=$($_CURL https://api.github.com/repos/siderolabs/talos/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/siderolabs/talos/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
   if [[ "$(talosctl version --client 2>/dev/null | sed -n 's/.*Tag: *v//p')" == "$VERSION" ]]; then
     echo "talosctl $VERSION already installed, skipping download"
   else
@@ -743,7 +746,7 @@ alias fast=speedtest'
 function operator_sdk_install() {
   log_red "Installing operator-sdk"
 
-  VERSION=$($_CURL https://api.github.com/repos/operator-framework/operator-sdk/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/operator-framework/operator-sdk/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name')
   if [[ "$(operator-sdk version 2>/dev/null | sed -E 's/.*version: "([^"]+)".*"v([^"]+)".*/\1/')" == "$VERSION" ]]; then
     echo "operator-sdk $VERSION already installed, skipping build"
   else
@@ -772,7 +775,7 @@ function operator_sdk_install() {
 function argocd_install() {
   log_red "Installing argocd"
 
-  VERSION=$($_CURL https://api.github.com/repos/argoproj/argo-cd/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/argoproj/argo-cd/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name')
   if [[ "$(argocd version --client --short 2>/dev/null | sed -E 's/.*(v[0-9.]*).*/\1/')" == "$VERSION" ]]; then
     echo "argocd $VERSION already installed, skipping download"
   else
@@ -841,10 +844,12 @@ function neovim_install() {
 
     $USE_SUDO npm install -g n
     $USE_SUDO_PROXY n lts
+
+    $USE_SUDO_PROXY npm config set allow-scripts=tree-sitter-cli --location=user
     $USE_SUDO_PROXY npm install -g tree-sitter-cli
     $USE_SUDO apt -y install ruby-full fd-find lua5.4 liblua5.4-0 liblua5.4-dev
 
-    VERSION=$($_CURL https://api.github.com/repos/neovim/neovim/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+    VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/neovim/neovim/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
     if [[ "$(nvim --version 2>/dev/null | sed -n 's/^NVIM v//p')" == "$VERSION" ]]; then
       echo "neovim $VERSION already installed, skipping download"
     else
@@ -997,7 +1002,7 @@ vim.opt.clipboard = "unnamedplus"'
 function chatgpt_install() {
   log_red "Installing chatgpt"
 
-  VERSION=$($_CURL https://api.github.com/repos/kardolus/chatgpt-cli/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/kardolus/chatgpt-cli/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
   if [[ "$(chatgpt --version 2>/dev/null | sed 's/.*v\([0-9.]*\).*/\1/')" == "$VERSION" ]]; then
     echo "chatgpt $VERSION already installed, skipping download"
   else
@@ -1084,7 +1089,7 @@ alias co=codex"
 function vault_install() {
   log_red "Installing vault"
 
-  VERSION=$($_CURL https://api.github.com/repos/hashicorp/vault/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/hashicorp/vault/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
   if [[ "$(vault version 2>/dev/null | sed 's/.*v\([0-9.]*\).*/\1/')" == "$VERSION" ]]; then
     echo "vault $VERSION already installed, skipping build"
   else
@@ -1114,7 +1119,7 @@ function vault_install() {
 function bitwarden_install() {
   log_red "Installing bitwarden"
 
-  VERSION=$($_CURL https://api.github.com/repos/bitwarden/sdk-sm/releases | jq -r '.[] | select(.tag_name | test("bws"; "i")) | .tag_name' | head -1 | sed 's/bws-v//g')
+  VERSION=$($_CURL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/bitwarden/sdk-sm/releases | jq -r '.[] | select(.tag_name | test("bws"; "i")) | .tag_name' | head -1 | sed 's/bws-v//g')
 
   if [[ "$TERMUX" == "true" ]]; then
     export BWS_ARCH=musl
@@ -1354,7 +1359,7 @@ application/gzip=thunar.desktop;' >$HOME/.config/mimeapps.list
 
 function miscelanious_install() {
   log_red "Installing miscelanious"
-  $USE_SUDO apt install -y duf gdu dos2unix rclone zoxide htop net-tools tree lsd tmux unzip neofetch parallel
+  $USE_SUDO apt install -y duf gdu dos2unix rclone zoxide htop net-tools tree lsd tmux unzip fastfetch parallel
 
   FONT_FOLDER=$HOME/.local/share/fonts
   FONT_NAME="JetBrainsMonoNerdFont-Regular.ttf"
@@ -1543,7 +1548,7 @@ install_tools() {
   kubectl_neat_install
   istioctl_install
   kyverno_install
-  mc_install
+  #mc_install  fuck minio... replace with silo
   ccat_install
   talosctl_install
   python_install
