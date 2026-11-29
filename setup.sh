@@ -1060,6 +1060,7 @@ function gemini_install() {
   alias gi="gemini -i"'"
 export GEMINI_API_KEY=\$(bws secret list | yq e '.[] | select(.key == \"gemini-api-key\") | .value')"
 
+  $USE_SUDO npm config set allow-scripts=@github/keytar,node-pty --location=user
   $USE_SUDO npm install -g @google/gemini-cli
 
   mkdir -p $HOME/.gemini
@@ -1099,8 +1100,8 @@ alias co=codex"
 function opencode_install() {
   log_red "Installing opencode"
 
-  $USE_SUDO npm install -g --allow-scripts=@opencode/cli
-  $USE_SUDO npm i -g opencode-ai/cli
+  $USE_SUDO_PROXY npm config set allow-scripts=@opencode/cli --location=user
+  $USE_SUDO npm i -g @opencode/cli
 
   if [[ ! -f $HOME/.config/opencode/opencode.json ]]; then
     mkdir -p $HOME/.config/opencode
