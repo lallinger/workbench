@@ -28,6 +28,12 @@ log_red() {
   echo -e "\e[31m$1\e[0m"
 }
 
+# set -e aborts on the first failing command; report which one. -E: functions inherit the trap.
+# Only from the main shell: a failure inside $(...) or ( ) resurfaces there, so it's reported once.
+# stderr so the message can never end up captured inside a $(...)
+set -E
+trap '((BASH_SUBSHELL)) || log_red "failed: ${FUNCNAME[0]:-main}:$LINENO: $BASH_COMMAND" >&2' ERR
+
 # Latest release of a GitHub repo, leading "v" stripped.
 # Resolves the github.com/<repo>/releases/latest redirect instead of calling the REST API: that has no
 # 60 requests/hour limit and picks the same release the .../releases/latest/download/... URLs serve.
@@ -387,7 +393,9 @@ function krew_install() {
   fi
 
   VERSION=$(gh_latest kubernetes-sigs/krew)
-  if [[ "$(installed_version "$(find "$HOME" -iname krew -type f 2>/dev/null | head -1)" version)" == "$VERSION" ]]; then
+  # krew installs itself into ${KREW_ROOT:-$HOME/.krew}; bin/kubectl-krew links to the current version
+  export KREW_BIN="${KREW_ROOT:-$HOME/.krew}/bin/kubectl-krew"
+  if [[ "$(installed_version "$KREW_BIN" version)" == "$VERSION" ]]; then
     echo "krew $VERSION already installed, skipping download"
   else
     OS="$(uname | tr '[:upper:]' '[:lower:]')"
@@ -402,8 +410,7 @@ function krew_install() {
   add_to_profile krew 'export PATH="$PATH:${KREW_ROOT:-$HOME/.krew}/bin"'
   # completion not yet working: https://github.com/kubernetes-sigs/krew/issues/812
   export PATH="$PATH:${KREW_ROOT:-$HOME/.krew}/bin"
-  export KREW_BIN="$(find "$HOME" -iname krew -type f 2>/dev/null | head -1)"
-  $KREW_BIN version
+  "$KREW_BIN" version
 }
 
 function kubectx_install() {
@@ -434,7 +441,7 @@ function netshoot_install() {
   log_red "Installing netshoot"
 
   if command -v netshoot >/dev/null 2>&1; then
-    echo "netshoot $VERSION already installed, skipping download"
+    echo "netshoot already installed, skipping download"
   else
     tmpdir="$(mktemp -d)"
     $_WGET https://github.com/nilic/kubectl-netshoot/releases/download/v0.1.0/kubectl-netshoot_v0.1.0_linux_$PKG_ARCH.tar.gz -O "$tmpdir/netshoot.tar.gz"
@@ -742,7 +749,7 @@ function ccat_install() {
   fi
 
   add_to_profile ccat "alias cat=ccat
-alias _cat=$BIN_PATH/cat"
+alias _cat='command cat'"
   ccat --version
 }
 
@@ -1007,7 +1014,7 @@ export VISUAL=nvim"
   },
 }' >$HOME/.config/nvim/lua/plugins/mason.lua
 
-    echo 'vim.opt.smoothscroll = false' >$HOME/.config/nvim/lua/config/options.lu
+    echo 'vim.opt.smoothscroll = false' >$HOME/.config/nvim/lua/config/options.lua
   fi
 
   $USE_SUDO_PROXY gem install neovim
@@ -1146,7 +1153,7 @@ alias co=codex"
 function opencode_install() {
   log_red "Installing opencode"
 
-  $USE_SUDO_PROXY npm config set allow-scripts=@opencode/cli --location=user
+  $USE_SUDO npm config set allow-scripts=@opencode/cli --location=user
   $USE_SUDO npm i -g @opencode/cli
 
   if [[ ! -f $HOME/.config/opencode/opencode.json ]]; then
