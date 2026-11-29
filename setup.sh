@@ -300,7 +300,7 @@ function kubectl_install() {
         __kubectl_debug  "called kgp"\
         words=("kubectl" "get" "pods" "${words[@]:1}")\
         cword=$(($cword+2))\
-        prev="get"\
+        prev="pod"\
     elif [[ "${words[0]}" == "krmk" ]] ; then\
         __kubectl_debug  "called krmk"\
         words=("kubectl" "delete" "-k" "${words[@]:1}")\
@@ -881,19 +881,32 @@ function neovim_install() {
   log_red "Installing neovim"
 
   export USE_SUDO_PROXY="$USE_SUDO"
-  $USE_SUDO apt install -y npm
 
   if [[ "$TERMUX" == "true" ]]; then
+    apt install -y npm
     apt install -y ruby neovim lua54 luarocks lua-language-server rust
     cargo install stylua
     add_to_profile stylua 'export PATH=$PATH:$HOME/.cargo/bin'
     go install github.com/hashicorp/terraform-ls@latest
   else
     if [ -n "$http_proxy" ]; then
+      export USE_SUDO_PROXY="$USE_SUDO https_proxy=$https_proxy"
+    fi
+
+    # libatomic1: needed by the official node binaries; build-essential: make/gcc for the luarocks + luasocket
+    # builds below. Both used to come along with apt's npm.
+    $USE_SUDO apt -y install ruby-full fd-find lua5.4 liblua5.4-0 liblua5.4-dev build-essential libatomic1
+
+    # node comes from n, not from apt's npm: that one pulls in ~540 packages (~750 MB) whose node n shadows anyway.
+    # Bootstrap n directly when it's missing; afterwards npm keeps it updated.
+    if ! command -v n >/dev/null; then
+      $_CURL -fL https://raw.githubusercontent.com/tj/n/master/bin/n | $USE_SUDO_PROXY bash -s install lts
+    fi
+
+    if [ -n "$http_proxy" ]; then
       echo using proxy for npm
       npm config set proxy $http_proxy
       npm config set https-proxy $http_proxy
-      export USE_SUDO_PROXY="$USE_SUDO https_proxy=$https_proxy"
     fi
 
     $USE_SUDO npm install -g n
@@ -901,7 +914,6 @@ function neovim_install() {
 
     $USE_SUDO_PROXY npm config set allow-scripts=tree-sitter-cli --location=user
     $USE_SUDO_PROXY npm install -g tree-sitter-cli
-    $USE_SUDO apt -y install ruby-full fd-find lua5.4 liblua5.4-0 liblua5.4-dev
 
     # tarball instead of AppImage: AppImages need FUSE, which containers and minimal hosts don't have.
     # Checks /opt/nvim explicitly so an old AppImage in $BIN_PATH gets replaced too.
@@ -1017,7 +1029,7 @@ export VISUAL=nvim"
     echo 'vim.opt.smoothscroll = false' >$HOME/.config/nvim/lua/config/options.lua
   fi
 
-  $USE_SUDO_PROXY gem install neovim
+  $USE_SUDO_PROXY gem install --no-document neovim
 
   export OSC52_FIX='-- fix for terminal copy/paste timeout
 function no_paste(reg)
@@ -1640,6 +1652,37 @@ function finish() {
   add_to_profile kubectl "source $HOME/.kubectl_aliases" # somehow completion only works when it's sourced last. kubectl section gets added in miscelanious_install
 }
 
+# Drops package/build caches and download leftovers. Meant for the Docker image (enabled there via
+# WORKBENCH_CLEANUP=true): it has to run in the same RUN step as the installs, since files deleted in a
+# later layer still ship with the image. On a workstation the caches just speed up the next run, so keep them.
+function cleanup_caches() {
+  if [[ "${WORKBENCH_CLEANUP:-}" != "true" ]]; then
+    return 0
+  fi
+  log_red "Cleaning up caches"
+
+  local caches=(/var/lib/apt/lists /var/cache/apt "$HOME/.cache" "$HOME/.npm" "$HOME/go/pkg/mod" /usr/local/n/versions /tmp)
+  du -shc "${caches[@]}" 2>/dev/null || true
+
+  if command -v go >/dev/null; then
+    go clean -cache -modcache # module cache files are read-only, a plain rm -rf fails on them
+  fi
+
+  # npm installs every linux build of opencode (glibc/musl, with/without AVX2, ~260 MB each); its postinstall
+  # hard-links the matching one to bin/opencode.exe, so the platform packages can go.
+  if command -v npm >/dev/null; then
+    local opencode_pkg
+    opencode_pkg="$(npm root -g)/@opencode/cli"
+    if [[ -f "$opencode_pkg/bin/opencode.exe" && ! -L "$opencode_pkg/bin/opencode.exe" ]]; then
+      du -shc "$opencode_pkg"/node_modules/@opencode/cli-* 2>/dev/null | tail -n1 || true
+      $USE_SUDO rm -rf "$opencode_pkg"/node_modules/@opencode/cli-*
+      opencode --version
+    fi
+  fi
+  $USE_SUDO apt-get clean
+  $USE_SUDO rm -rf /var/lib/apt/lists/* "$HOME/.cache" "$HOME/.npm" /usr/local/n/versions /tmp/* /tmp/.[!.]*
+}
+
 install_tools() {
   prepare
   miscelanious_install
@@ -1677,6 +1720,7 @@ install_tools() {
   claude_install
   vault_install
   finish
+  cleanup_caches
 }
 
 install_tools
