@@ -28,6 +28,37 @@ log_red() {
   echo -e "\e[31m$1\e[0m"
 }
 
+# Latest release of a GitHub repo, leading "v" stripped.
+# Resolves the github.com/<repo>/releases/latest redirect instead of calling the REST API: that has no
+# 60 requests/hour limit and picks the same release the .../releases/latest/download/... URLs serve.
+# Repos publishing several products: pass the tag prefix of the one you want (e.g. "kustomize/v"); if
+# "latest" belongs to another product, it falls back to searching the release list via the API.
+gh_latest() {
+  local repo=$1 prefix=${2:-} tag
+  tag=$($_CURL -fLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") || true
+  if [[ "$tag" == */releases/tag/* ]]; then
+    tag=${tag##*/releases/tag/}
+  else
+    tag=
+  fi
+  if [[ -z "$tag" || "$tag" != "$prefix"* ]]; then
+    tag=$(_gh_curl -f "https://api.github.com/repos/$repo/releases" |
+      jq -er --arg p "$prefix" 'first(.[] | select(.prerelease == false and .draft == false) | .tag_name | select(startswith($p)))') ||
+      {
+        log_red "could not determine latest release of $repo (GitHub API rate limit? set GITHUB_TOKEN)" >&2
+        return 1
+      }
+  fi
+  tag=${tag#"$prefix"}
+  echo "${tag#v}"
+}
+
+# Installed version of a tool: first x.y.z in the output of the given command, empty if not installed.
+# usage: installed_version k9s version
+installed_version() {
+  "$@" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true
+}
+
 add_to_profile() {
   section=$1
   code=$2
@@ -95,8 +126,8 @@ function prepare() {
 function terraform_install() {
   log_red "Installing terraform"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/hashicorp/terraform/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-  if [[ "$(terraform version | sed -n 's/^Terraform v//p')" == "$VERSION" ]]; then
+  VERSION=$(gh_latest hashicorp/terraform)
+  if [[ "$(installed_version terraform version)" == "$VERSION" ]]; then
     echo "terraform $VERSION already installed, skipping download"
   else
     tmpdir="$(mktemp -d)"
@@ -133,8 +164,8 @@ export TF_VAR_home=$HOME
 export TF_VAR_prefix=$PREFIX
 export TF_VAR_portainer_endpoint=\$TF_VAR_portainer_endpoint" # -> set via .secure_vars
   else
-    add_to_profile terraform 'complete -C /usr/bin/terraform tf
-complete -C /usr/bin/terraform terraform
+    add_to_profile terraform "complete -C $BIN_PATH/terraform tf
+complete -C $BIN_PATH/terraform terraform"'
 alias tf="terraform"
 alias tfi="terraform init"
 alias tfp="terraform plan"
@@ -155,20 +186,25 @@ export TF_VAR_portainer_endpoint=\$TF_VAR_portainer_endpoint" # -> set via .secu
 function kustomize_install() {
   log_red "Installing kustomize"
 
-  TAG=$(_gh_curl https://api.github.com/repos/kubernetes-sigs/kustomize/releases | jq -r '[.[] | select(.prerelease == false)] | [.[] | select(.tag_name | contains("kustomize"))] | .[0].tag_name')
-  if [[ "$(kustomize version --short 2>/dev/null | sed 's/.*{\([^ ]*\).*/\1/')" == "$TAG" ]]; then
-    echo "kustomize $TAG already installed, skipping download"
+  # repo also releases api/, kyaml/, cmd/config/ -> only consider kustomize/vX.Y.Z tags
+  VERSION=$(gh_latest kubernetes-sigs/kustomize kustomize/v)
+  if [[ "$(installed_version kustomize version)" == "$VERSION" ]]; then
+    echo "kustomize $VERSION already installed, skipping download"
   else
     if [[ "$TERMUX" == "true" ]]; then
       git clone https://github.com/kubernetes-sigs/kustomize.git
       pushd kustomize
-      git checkout $TAG
+      git checkout kustomize/v$VERSION
       make kustomize
       popd
       rm -rf kustomize
     else
-      _gh_curl "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash -
-      $USE_SUDO mv -f kustomize $BIN_PATH
+      # direct download instead of hack/install_kustomize.sh, which queries the GitHub API itself (rate limit)
+      tmpdir="$(mktemp -d)"
+      $_WGET "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${VERSION}/kustomize_v${VERSION}_linux_${PKG_ARCH}.tar.gz" -O "$tmpdir/kustomize.tar.gz"
+      tar -xzf "$tmpdir/kustomize.tar.gz" -C "$tmpdir"
+      $USE_SUDO mv -f "$tmpdir/kustomize" $BIN_PATH
+      rm -rf "$tmpdir"
     fi
   fi
   kustomize completion bash >completion_kustomize
@@ -203,7 +239,7 @@ function kubectl_install() {
     apt install -y kubectl
   else
     VERSION=$(curl -LsS https://dl.k8s.io/release/stable.txt)
-    if [[ "v$(kubectl version --client --output=json 2>/dev/null | jq -r '.clientVersion.gitVersion' | sed 's/v//g')" == "$VERSION" ]]; then
+    if [[ "$(installed_version kubectl version --client)" == "${VERSION#v}" ]]; then
       echo "kubectl $VERSION already installed, skipping download"
     else
       tmpdir="$(mktemp -d)"
@@ -350,8 +386,8 @@ function krew_install() {
     return
   fi
 
-  VERSION=$(_gh_curl https://api.github.com/repos/kubernetes-sigs/krew/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-  if [[ "$($(find "$HOME" -iname krew -type f 2>/dev/null | head -1) version 2>/dev/null | sed -n 's/GitTag[[:space:]]*v//p')" == "$VERSION" ]]; then
+  VERSION=$(gh_latest kubernetes-sigs/krew)
+  if [[ "$(installed_version "$(find "$HOME" -iname krew -type f 2>/dev/null | head -1)" version)" == "$VERSION" ]]; then
     echo "krew $VERSION already installed, skipping download"
   else
     OS="$(uname | tr '[:upper:]' '[:lower:]')"
@@ -426,8 +462,8 @@ function k9s_install() {
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y k9s
   else
-    VERSION=$(_gh_curl https://api.github.com/repos/derailed/k9s/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-    if [[ "$(k9s version 2>/dev/null | sed -n 's/^Version *//p')" == "$VERSION" ]]; then
+    VERSION=$(gh_latest derailed/k9s)
+    if [[ "$(installed_version k9s version)" == "$VERSION" ]]; then
       echo "k9s $VERSION already installed, skipping download"
     else
       tmpdir="$(mktemp -d)"
@@ -503,7 +539,7 @@ function go_install() {
     export GO_PATH_BASE=/usr/local
     export GO_PATH=$GO_PATH_BASE/go
     GO_VERSION=$($_CURL https://go.dev/VERSION?m=text | cut -d' ' -f3 | tr -d 'go')
-    if [[ "$(go version | sed 's/.*go\([0-9.]*\).*/\1/')" == "$GO_VERSION" ]]; then
+    if [[ "$(installed_version go version)" == "$GO_VERSION" ]]; then
       echo "go $GO_VERSION already installed, skipping download"
     else
       go version >/dev/null && log_red "Found pre-existing go version. reinstalling..." && $USE_SUDO rm -rf $GO_PATH
@@ -534,8 +570,8 @@ function docker_install() {
   log_red "Installing docker"
 
   if [[ "$TERMUX" == "true" ]]; then
-    VERSION=$(_gh_curl https://api.github.com/repos/moby/buildkit/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-    if [[ "$(buildctl --version 2>/dev/null | sed 's/.*v\([0-9.]*\).*/\1/')" == "$VERSION" ]]; then
+    VERSION=$(gh_latest moby/buildkit)
+    if [[ "$(installed_version buildctl --version)" == "$VERSION" ]]; then
       echo "buildctl $VERSION already installed, skipping download"
     else
       tmpdir="$(mktemp -d)"
@@ -576,8 +612,8 @@ function kubectl_neat_install() {
   log_red "Installing kubectl-neat"
 
   if [[ "$TERMUX" == "true" ]]; then
-    VERSION=$(_gh_curl https://api.github.com/repos/itaysk/kubectl-neat/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-    if [[ "$(kubectl-neat version 2>/dev/null | sed 's/.* //')" == "$VERSION" ]]; then
+    VERSION=$(gh_latest itaysk/kubectl-neat)
+    if [[ "$(installed_version kubectl-neat version)" == "$VERSION" ]]; then
       echo "kubectl-neat $VERSION already installed, skipping download"
     else
       tmpdir="$(mktemp -d)"
@@ -597,13 +633,13 @@ function kubectl_neat_install() {
 function kyverno_install() {
   log_red "Installing kyverno"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/kyverno/kyverno/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
+  VERSION=$(gh_latest kyverno/kyverno)
   F_ARCH=$OS_ARCH
   if [[ "$F_ARCH" == "aarch64" ]]; then
     # kyverno using arch inconsistently with other tools..
     F_ARCH=$PKG_ARCH
   fi
-  if [[ "$(kyverno version 2>/dev/null | sed -n 's/^Version: //p')" == "$VERSION" ]]; then
+  if [[ "$(installed_version kyverno version)" == "$VERSION" ]]; then
     echo "kyverno $VERSION already installed, skipping download"
   else
     tmpdir="$(mktemp -d)"
@@ -622,11 +658,12 @@ function kyverno_install() {
 function istioctl_install() {
   log_red "Installing istioctl"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/istio/istio/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-  if [[ "$(istioctl version --remote=false 2>/dev/null | sed -n 's/^.*version: //p')" == "$VERSION" ]]; then
+  VERSION=$(gh_latest istio/istio)
+  if [[ "$(installed_version istioctl version --remote=false)" == "$VERSION" ]]; then
     echo "istioctl $VERSION already installed, skipping download"
   else
-    $_CURL -L https://istio.io/downloadIstio | sh -
+    # pin the version we compared against; otherwise downloadIstio picks its own
+    $_CURL -L https://istio.io/downloadIstio | ISTIO_VERSION=$VERSION sh -
     $USE_SUDO mv istio-*/bin/istioctl $BIN_PATH
     rm -rf istio-*
   fi
@@ -640,7 +677,7 @@ function istioctl_install() {
 function mc_install() {
   log_red "Installing mc"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/minio/mc/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name')
+  VERSION=$(gh_latest minio/mc) # RELEASE.<date> tags, not semver -> keeps its own version check below
   if [[ "$(mc --version 2>/dev/null | sed -n 's/^mc version \(.*\) (.*)/\1/p')" == "$VERSION" ]]; then
     echo "mc $VERSION already installed, skipping download"
   else
@@ -662,8 +699,8 @@ function mc_install() {
 function yq_install() {
   log_red "Installing yq"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/mikefarah/yq/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-  if [[ "$(yq --version 2>/dev/null | sed -n 's/^.*version v//p')" == "$VERSION" ]]; then
+  VERSION=$(gh_latest mikefarah/yq)
+  if [[ "$(installed_version yq --version)" == "$VERSION" ]]; then
     echo "yq $VERSION already installed, skipping download"
   else
     tmpdir="$(mktemp -d)"
@@ -682,8 +719,8 @@ function yq_install() {
 function ccat_install() {
   log_red "Installing ccat"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/batmac/ccat/releases | jq -r '.[0].tag_name' | sed 's/v//g')
-  if [[ "$(ccat --version 2>/dev/null | sed 's/.*v\([0-9.]*\).*/\1/')" == "$VERSION" ]]; then
+  VERSION=$(gh_latest batmac/ccat)
+  if [[ "$(installed_version ccat --version)" == "$VERSION" ]]; then
     echo "ccat $VERSION already installed, skipping build"
   else
     if [[ "$TERMUX" == "true" ]]; then
@@ -718,8 +755,8 @@ function talosctl_install() {
     MODIFIER="$USE_SUDO"
   fi
 
-  VERSION=$(_gh_curl https://api.github.com/repos/siderolabs/talos/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-  if [[ "$(talosctl version --client 2>/dev/null | sed -n 's/.*Tag: *v//p')" == "$VERSION" ]]; then
+  VERSION=$(gh_latest siderolabs/talos)
+  if [[ "$(installed_version talosctl version --client)" == "$VERSION" ]]; then
     echo "talosctl $VERSION already installed, skipping download"
   else
     tmpdir="$(mktemp -d)"
@@ -756,14 +793,14 @@ alias fast=speedtest'
 function operator_sdk_install() {
   log_red "Installing operator-sdk"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/operator-framework/operator-sdk/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name')
-  if [[ "$(operator-sdk version 2>/dev/null | sed -E 's/.*version: "([^"]+)".*"v([^"]+)".*/\1/')" == "$VERSION" ]]; then
+  VERSION=$(gh_latest operator-framework/operator-sdk)
+  if [[ "$(installed_version operator-sdk version)" == "$VERSION" ]]; then
     echo "operator-sdk $VERSION already installed, skipping build"
   else
     if [[ "$TERMUX" == "true" ]]; then
       git clone https://github.com/operator-framework/operator-sdk.git
       pushd operator-sdk
-      git checkout $VERSION
+      git checkout v$VERSION
       make install
       popd
       rm -rf operator-sdk
@@ -785,8 +822,8 @@ function operator_sdk_install() {
 function argocd_install() {
   log_red "Installing argocd"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/argoproj/argo-cd/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name')
-  if [[ "$(argocd version --client --short 2>/dev/null | sed -E 's/.*(v[0-9.]*).*/\1/')" == "$VERSION" ]]; then
+  VERSION=$(gh_latest argoproj/argo-cd)
+  if [[ "$(installed_version argocd version --client --short)" == "$VERSION" ]]; then
     echo "argocd $VERSION already installed, skipping download"
   else
     tmpdir="$(mktemp -d)"
@@ -813,7 +850,7 @@ function virtctl_install() {
     kubectl krew install virt
   fi
 
-  if [[ "$(virtctl version --client 2>/dev/null | sed -n 's/.*GitVersion:"\([^"]*\)".*/\1/p')" == "$VERSION" ]]; then
+  if [[ "$(installed_version virtctl version --client)" == "${VERSION#v}" ]]; then
     echo "virtctl $VERSION already installed, skipping download"
   else
     tmpdir="$(mktemp -d)"
@@ -859,14 +896,23 @@ function neovim_install() {
     $USE_SUDO_PROXY npm install -g tree-sitter-cli
     $USE_SUDO apt -y install ruby-full fd-find lua5.4 liblua5.4-0 liblua5.4-dev
 
-    VERSION=$(_gh_curl https://api.github.com/repos/neovim/neovim/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-    if [[ "$(nvim --version 2>/dev/null | sed -n 's/^NVIM v//p')" == "$VERSION" ]]; then
+    # tarball instead of AppImage: AppImages need FUSE, which containers and minimal hosts don't have.
+    # Checks /opt/nvim explicitly so an old AppImage in $BIN_PATH gets replaced too.
+    NVIM_DIR=/opt/nvim
+    NVIM_ARCH=$OS_ARCH
+    if [[ "$OS_ARCH" == "aarch64" ]]; then
+      NVIM_ARCH=arm64 # release assets: nvim-linux-x86_64 / nvim-linux-arm64
+    fi
+    VERSION=$(gh_latest neovim/neovim)
+    if [[ "$(installed_version $NVIM_DIR/bin/nvim --version)" == "$VERSION" ]]; then
       echo "neovim $VERSION already installed, skipping download"
     else
       tmpdir="$(mktemp -d)"
-      $_WGET https://github.com/neovim/neovim/releases/latest/download/nvim-linux-$OS_ARCH.appimage -O "$tmpdir/nvim"
-      chmod u+x "$tmpdir/nvim"
-      $USE_SUDO mv -f "$tmpdir/nvim" $BIN_PATH
+      $_WGET https://github.com/neovim/neovim/releases/download/v$VERSION/nvim-linux-$NVIM_ARCH.tar.gz -O "$tmpdir/nvim.tar.gz"
+      $USE_SUDO rm -rf $NVIM_DIR
+      $USE_SUDO mkdir -p $NVIM_DIR
+      $USE_SUDO tar -xzf "$tmpdir/nvim.tar.gz" -C $NVIM_DIR --strip-components=1
+      $USE_SUDO ln -sf $NVIM_DIR/bin/nvim $BIN_PATH/nvim
       rm -rf "$tmpdir"
     fi
 
@@ -1012,8 +1058,8 @@ vim.opt.clipboard = "unnamedplus"'
 function chatgpt_install() {
   log_red "Installing chatgpt"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/kardolus/chatgpt-cli/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-  if [[ "$(chatgpt --version 2>/dev/null | sed 's/.*v\([0-9.]*\).*/\1/')" == "$VERSION" ]]; then
+  VERSION=$(gh_latest kardolus/chatgpt-cli)
+  if [[ "$(installed_version chatgpt --version)" == "$VERSION" ]]; then
     echo "chatgpt $VERSION already installed, skipping download"
   else
     tmpdir="$(mktemp -d)"
@@ -1128,7 +1174,7 @@ function claude_install() {
   # native installer puts the binary in ~/.local/bin and auto-updates; must not run with sudo
   export PATH="$PATH:$HOME/.local/bin"
   VERSION=$($_CURL -f https://downloads.claude.ai/claude-code-releases/latest)
-  if [[ "$(claude --version 2>/dev/null | cut -d' ' -f1)" == "$VERSION" ]]; then
+  if [[ "$(installed_version claude --version)" == "$VERSION" ]]; then
     echo "claude $VERSION already installed, skipping download"
   else
     $_CURL -fL https://claude.ai/install.sh | bash
@@ -1142,8 +1188,8 @@ alias cl=claude'
 function vault_install() {
   log_red "Installing vault"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/hashicorp/vault/releases | jq -r '[.[] | select(.prerelease == false)] | .[0].tag_name' | sed 's/v//g')
-  if [[ "$(vault version 2>/dev/null | sed 's/.*v\([0-9.]*\).*/\1/')" == "$VERSION" ]]; then
+  VERSION=$(gh_latest hashicorp/vault)
+  if [[ "$(installed_version vault version)" == "$VERSION" ]]; then
     echo "vault $VERSION already installed, skipping build"
   else
     if [[ "$TERMUX" == "true" ]]; then
@@ -1172,7 +1218,8 @@ function vault_install() {
 function bitwarden_install() {
   log_red "Installing bitwarden"
 
-  VERSION=$(_gh_curl https://api.github.com/repos/bitwarden/sdk-sm/releases | jq -r '.[] | select(.tag_name | test("bws"; "i")) | .tag_name' | head -1 | sed 's/bws-v//g')
+  # repo also releases the SDKs (python-v*, ...) -> only consider bws-vX.Y.Z tags
+  VERSION=$(gh_latest bitwarden/sdk-sm bws-v)
 
   if [[ "$TERMUX" == "true" ]]; then
     export BWS_ARCH=musl
@@ -1180,7 +1227,7 @@ function bitwarden_install() {
     export BWS_ARCH=gnu
   fi
 
-  if [[ "$(bws --version 2>/dev/null | sed -n 's/^bws //p')" == "$VERSION" ]]; then
+  if [[ "$(installed_version bws --version)" == "$VERSION" ]]; then
     echo "bitwarden (bws) $VERSION already installed, skipping download"
   else
     tmpdir="$(mktemp -d)"
@@ -1434,7 +1481,14 @@ function miscelanious_install() {
       mv -f $tmpdir/fonts/JetBrainsMonoNerdFont-Regular.ttf $FONT_FOLDER/$FONT_NAME &&
       rm -rf $tmpdir)
 
-  $USE_SUDO bash -c "echo 'set completion-ignore-case On' >> $INPUTRC_LOCATION"
+  INPUTRC_LINE='set completion-ignore-case On'
+  if [[ "$(grep -cxF "$INPUTRC_LINE" "$INPUTRC_LOCATION" 2>/dev/null)" != "1" ]]; then
+    # earlier versions appended this on every run: collapse any duplicates into a single line
+    if [[ -f "$INPUTRC_LOCATION" ]]; then
+      $USE_SUDO sed -i '/^set completion-ignore-case On$/d' "$INPUTRC_LOCATION"
+    fi
+    echo "$INPUTRC_LINE" | $USE_SUDO tee -a "$INPUTRC_LOCATION" >/dev/null
+  fi
 
   zoxide init bash >completion_zoxide
   $USE_SUDO mv -f completion_zoxide $COMPLETION_FOLDER/zoxide
