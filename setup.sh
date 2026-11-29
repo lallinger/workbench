@@ -1113,6 +1113,7 @@ function opencode_install() {
 }' >$HOME/.config/opencode/opencode.json
   fi
 
+  add_to_profile opencode 'alias oco=opencode'
   opencode --version
 }
 
