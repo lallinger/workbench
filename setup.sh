@@ -1096,6 +1096,15 @@ alias co=codex"
   codex --version
 }
 
+function opencode_install() {
+  log_red "Installing opencode"
+
+  $USE_SUDO npm install -g --allow-scripts=@opencode/cli
+  $USE_SUDO npm i -g opencode-ai/cli
+
+  opencode --version
+}
+
 function vault_install() {
   log_red "Installing vault"
 
@@ -1569,6 +1578,7 @@ install_tools() {
   chatgpt_install
   gemini_install
   codex_install
+  opencode_install
   vault_install
   finish
 }
