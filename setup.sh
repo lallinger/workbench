@@ -1116,6 +1116,28 @@ function opencode_install() {
   opencode --version
 }
 
+function claude_install() {
+  log_red "Installing claude"
+
+  if [[ "$TERMUX" == "true" ]]; then
+    log_red "skipping, no claude build for android"
+    return
+  fi
+
+  # native installer puts the binary in ~/.local/bin and auto-updates; must not run with sudo
+  export PATH="$PATH:$HOME/.local/bin"
+  VERSION=$($_CURL -f https://downloads.claude.ai/claude-code-releases/latest)
+  if [[ "$(claude --version 2>/dev/null | cut -d' ' -f1)" == "$VERSION" ]]; then
+    echo "claude $VERSION already installed, skipping download"
+  else
+    $_CURL -fL https://claude.ai/install.sh | bash
+  fi
+
+  add_to_profile claude 'export PATH="$PATH:$HOME/.local/bin"
+alias cl=claude'
+  claude --version
+}
+
 function vault_install() {
   log_red "Installing vault"
 
@@ -1590,6 +1612,7 @@ install_tools() {
   gemini_install
   codex_install
   opencode_install
+  claude_install
   vault_install
   finish
 }
