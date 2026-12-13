@@ -65,17 +65,30 @@ installed_version() {
   "$@" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true
 }
 
+# Writes code into $_bashrc as a block between the lines "#<section>" and "#/<section>", replacing the block if it
+# already exists. Only lines consisting of exactly these markers count: matched as substrings, a comment like
+# "#gopls ..." started a second block of the go section, which then got deleted up to the end of the file.
+# Unbalanced markers (e.g. an end line deleted by hand) abort instead of guessing where the block ends.
 add_to_profile() {
-  section=$1
-  code=$2
+  local section=$1 code=$2 tmp
+  touch "$_bashrc"
+  if [[ $(grep -cxF "#$section" "$_bashrc") != $(grep -cxF "#/$section" "$_bashrc") ]]; then
+    log_red "unbalanced #$section / #/$section markers in $_bashrc, fix them by hand" >&2
+    return 1
+  fi
 
-  grep "#$section" $_bashrc && (log_red "found section $section, replacing" && sed -i "/#$section/,/#\/$section/d" $_bashrc && sed -i '/^$/N;/\n$/s/\n//;P;D' $_bashrc) || echo -n
-
-  echo "" >>$_bashrc
-  echo "#$section" >>$_bashrc
-  echo "$code" >>$_bashrc
-  echo "#/$section" >>$_bashrc
-  # source $_bashrc
+  tmp=$(mktemp)
+  # drops the old block together with the blank line(s) in front of it, blank lines elsewhere stay as they are
+  awk -v begin="#$section" -v end="#/$section" '
+    $0 == begin { skip = 1; blank = 0 }
+    skip        { if ($0 == end) skip = 0; next }
+    /^$/        { blank++; next }
+                { while (blank) { print ""; blank-- } print }' "$_bashrc" >"$tmp"
+  printf '\n#%s\n%s\n#/%s\n' "$section" "$code" "$section" >>"$tmp"
+  # written back into the existing file instead of replacing it like sed -i: a symlinked .bashrc (stow, chezmoi)
+  # stays a symlink and keeps its permissions
+  cat "$tmp" >"$_bashrc"
+  rm -f "$tmp"
 }
 
 function proxy() {
