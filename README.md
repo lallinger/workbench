@@ -54,6 +54,7 @@ INSTALL_ONLY=(
   # kubectl_neat
   # istioctl
   # kyverno
+  # silo
   # ccat
   # talosctl
   # python

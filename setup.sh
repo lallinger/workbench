@@ -681,26 +681,35 @@ function istioctl_install() {
   istioctl version --remote=false
 }
 
-function mc_install() {
-  log_red "Installing mc"
+function silo_install() {
+  log_red "Installing silo"
 
-  VERSION=$(gh_latest minio/mc) # RELEASE.<date> tags, not semver -> keeps its own version check below
-  if [[ "$(mc --version 2>/dev/null | sed -n 's/^mc version \(.*\) (.*)/\1/p')" == "$VERSION" ]]; then
-    echo "mc $VERSION already installed, skipping download"
+  # Silo: MinIO fork by Pigsty. Only its S3 client (pgsty/mc), shipped as mcli. mc is a shell alias (profile below) instead of
+  # a symlink, as the config dir follows the invoked name: both stay on ~/.mcli. MinIO's mc used ~/.mc (cp -a ~/.mc ~/.mcli)
+  VERSION=$(gh_latest pgsty/mc) # RELEASE.<date> tags, not semver -> keeps its own version check below
+  if [[ "$(mcli --version 2>/dev/null | sed -n 's/^mcli version \(.*\) (.*)/\1/p')" == "$VERSION" ]]; then
+    echo "mcli $VERSION already installed, skipping download"
   else
-    echo test
+    # asset names carry the package version: RELEASE.2026-12-07T07-00-00Z -> 20261207070000.0.0
+    PKG_VERSION=${VERSION//[!0-9]/}.0.0
     tmpdir="$(mktemp -d)"
-    wget https://dl.min.io/client/mc/release/linux-$PKG_ARCH/mc -O "$tmpdir/mc"
-    echo test2
-    chmod +x "$tmpdir/mc"
-    $USE_SUDO mv "$tmpdir/mc" $BIN_PATH
+    $_WGET https://github.com/pgsty/mc/releases/download/$VERSION/mcli_${PKG_VERSION}_linux_$PKG_ARCH.tar.gz -O "$tmpdir/mcli.tar.gz"
+    tar --no-same-owner -xzf "$tmpdir/mcli.tar.gz" -C "$tmpdir" mcli # as root tar would keep the archive's uid 1001
+    $USE_SUDO mv -f "$tmpdir/mcli" $BIN_PATH
     rm -rf "$tmpdir"
   fi
 
-  export SHELL=/bin/bash # ensure shell for docker
-  mc --autocompletion
-  echo test3
-  mc --version
+  # the mc alias replaces Midnight Commander; its auto-installed mc-data (Debian/Ubuntu) is left to apt autoremove
+  if dpkg -s mc >/dev/null 2>&1; then
+    $USE_SUDO apt purge -y mc
+  fi
+
+  # instead of mcli --autocompletion: that appends to the passwd user's .bashrc (ignores $HOME), outside of any section.
+  # Completion works for the alias too: mcli treats calls for "mc" as completion requests, whatever its own name
+  add_to_profile silo "complete -C $BIN_PATH/mcli mcli
+alias mc=mcli
+complete -C $BIN_PATH/mcli mc"
+  mcli --version
 }
 
 function yq_install() {
@@ -2219,7 +2228,7 @@ install_tools() {
   install_component kubectl_neat_install
   install_component istioctl_install
   install_component kyverno_install
-  #install_component mc_install  fuck minio... replace with silo
+  install_component silo_install
   install_component ccat_install
   install_component talosctl_install
   install_component python_install
