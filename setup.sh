@@ -626,7 +626,11 @@ function go_install() {
 function kubecolor_install() {
   log_red "Installing kubecolor"
 
-  go install github.com/kubecolor/kubecolor@latest
+  if [[ "$TERMUX" == "true" ]]; then
+    apt install -y kubecolor # packaged there, no go build
+  else
+    go install github.com/kubecolor/kubecolor@latest
+  fi
 
   add_to_profile kubecolor "alias kc=kubecolor
   alias kubectl=kubecolor
