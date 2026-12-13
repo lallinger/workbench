@@ -956,9 +956,8 @@ function neovim_install() {
 
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y npm
-    apt install -y ruby neovim lua54 luarocks lua-language-server rust
-    cargo install stylua
-    add_to_profile stylua 'export PATH=$PATH:$HOME/.cargo/bin'
+    # stylua packaged instead of cargo install: that compiled it, with a rust toolchain (~600 MB) installed just for it
+    apt install -y ruby neovim lua54 luarocks lua-language-server stylua
     go install github.com/hashicorp/terraform-ls@latest
   else
     # libatomic1: needed by the official node binaries; build-essential: make/gcc for the luarocks + luasocket
