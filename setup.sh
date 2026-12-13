@@ -76,12 +76,12 @@ as_root() {
 }
 
 # Termux: linux builds look for DNS servers and CA certificates in /etc, which Android doesn't provide. Writes the
-# wrapper $BIN_PATH/<name>, which runs the binary $BIN_PATH/_<name> through proot with Termux' files bound there.
+# wrapper $BIN_PATH/<name>, which runs the binary $PROOT_BIN_PATH/<name> through proot with Termux' files bound there.
 # Arguments get passed on quoted: unquoted they were split at spaces (terraform -chdir="a b" failed).
 # usage: proot_wrapper terraform
 proot_wrapper() {
   echo "#!$PREFIX/bin/bash
-exec $PROOT_DNS_CERTS $BIN_PATH/_$1 \"\$@\"" >"$BIN_PATH/$1"
+exec $PROOT_DNS_CERTS $PROOT_BIN_PATH/$1 \"\$@\"" >"$BIN_PATH/$1"
   chmod +x "$BIN_PATH/$1"
 }
 
@@ -183,7 +183,7 @@ function terraform_install() {
     $_WGET https://releases.hashicorp.com/terraform/$VERSION/terraform_${VERSION}_linux_${PKG_ARCH}.zip -O "$tmpdir/terraform.zip"
     unzip "$tmpdir/terraform.zip" -d "$tmpdir"
     if [[ "$TERMUX" == "true" ]]; then
-      mv -f "$tmpdir/terraform" $BIN_PATH/_terraform # started by the proot wrapper below
+      mv -f "$tmpdir/terraform" $PROOT_BIN_PATH # started by the proot wrapper below
     else
       $USE_SUDO mv -f "$tmpdir/terraform" $BIN_PATH
     fi
@@ -1779,7 +1779,7 @@ function vault_install() {
   # A vault built from source by earlier versions of this script doesn't count, the wrapper replaces it.
   local vault_bin=vault
   if [[ "$TERMUX" == "true" ]]; then
-    vault_bin=$BIN_PATH/_vault
+    vault_bin=$PROOT_BIN_PATH/vault
   fi
   if [[ "$(installed_version "$vault_bin" version)" == "$VERSION" ]]; then
     echo "vault $VERSION already installed, skipping download"
@@ -1790,7 +1790,7 @@ function vault_install() {
     if [[ "$TERMUX" == "true" ]]; then
       # No vault build for Android, the linux one runs through the proot wrapper below like terraform. Building it from
       # source took so much memory that Android killed Termux, with the build and everything else running in it.
-      mv -f "$tmpdir/vault" $BIN_PATH/_vault
+      mv -f "$tmpdir/vault" $PROOT_BIN_PATH
     else
       $USE_SUDO mv -f "$tmpdir/vault" $BIN_PATH
     fi
@@ -1801,7 +1801,7 @@ function vault_install() {
     # on every run, so a vault built from source by earlier versions of this script gets replaced too
     proot_wrapper vault
     # Not -autocomplete-install: without $USER, which Termux doesn't set, the linux build doesn't find the home directory
-    # and installs nothing. It would also complete with _vault directly, where secret paths read from the server lack DNS.
+    # and installs nothing. It would also complete with the binary directly, where secret paths read from the server lack DNS.
     add_to_profile vault "complete -C $BIN_PATH/vault vault"
   else
     vault -autocomplete-install || echo "vault autocomplete already installed"
@@ -1828,7 +1828,7 @@ function bitwarden_install() {
     $_WGET https://github.com/bitwarden/sdk-sm/releases/download/bws-v$VERSION/bws-$OS_ARCH-unknown-linux-$BWS_ARCH-$VERSION.zip -O "$tmpdir/bws.zip"
     unzip "$tmpdir/bws.zip" -d "$tmpdir"
     if [[ "$TERMUX" == "true" ]]; then
-      mv -f "$tmpdir/bws" $BIN_PATH/_bws # started by the proot wrapper below
+      mv -f "$tmpdir/bws" $PROOT_BIN_PATH # started by the proot wrapper below
     else
       $USE_SUDO mv -f "$tmpdir/bws" $BIN_PATH
     fi
@@ -2183,6 +2183,10 @@ export PROOT_DNS_CERTS="proot -b $PREFIX/etc/resolv.conf:/etc/resolv.conf -b $PR
 
   export BIN_PATH=$PREFIX/bin
   mkdir -p $BIN_PATH
+  # The linux builds the proot wrappers (proot_wrapper) start. Under their own names: some programs use the name they
+  # are started with, mcli even for its config dir (~/.<name>).
+  export PROOT_BIN_PATH=$PREFIX/libexec/workbench
+  mkdir -p $PROOT_BIN_PATH
   add_to_profile path 'export PATH=$PATH:'"$BIN_PATH"
   export PATH=$PATH:$BIN_PATH
 
