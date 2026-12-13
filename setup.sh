@@ -2265,6 +2265,11 @@ function finish() {
   if [[ -f $HOME/.kubectl_aliases ]]; then
     add_to_profile kubectl "source $HOME/.kubectl_aliases" # somehow completion only works when it's sourced last. kubectl section gets added in miscelanious_install
   fi
+  if [[ "$TERMUX" == "true" ]]; then
+    # applies the colors, font and termux.properties from termux_install and miscelanious_install, which otherwise only
+    # a restart of Termux does
+    termux-reload-settings || log_red "termux-reload-settings failed, restart Termux for the new colors, font and settings"
+  fi
 }
 
 # Drops package/build caches and download leftovers. Meant for the Docker image (enabled there via
