@@ -2136,9 +2136,9 @@ color15:         #E5E5E5' >colors.properties
   ls $HOME/downloads >/dev/null || (termux-setup-storage && ln -s $HOME/storage/downloads $HOME/downloads)
 
   mkdir -p boot
-  echo '#!$PREFIX/bin/sh
+  echo "#!$PREFIX/bin/sh
 termux-wake-lock
-sshd' >boot/start.sh
+sshd" >boot/start.sh
   chmod +x boot/start.sh
 
   popd
