@@ -148,6 +148,18 @@ function prepare() {
   as_root apt-get update
   as_root apt-get install -y curl wget git bash-completion jq
   as_root apt-get upgrade -y --with-new-pkgs # what "apt upgrade" does: may install new dependencies
+
+  # The completions of the components (kubectl, helm, docker, ...) call functions of bash-completion
+  # (_init_completion, _get_comp_words_by_ref, ...), without it every <TAB> on them fails with "command not found".
+  # Debian/Ubuntu only load it in login shells (/etc/profile.d) and in the skel .bashrc of normal users, the .bashrc of
+  # root and /etc/bash.bashrc have it commented out (e.g. the Docker image). Skipped if something loaded it already.
+  local bash_completion=/usr/share/bash-completion/bash_completion
+  if [[ "$TERMUX" == "true" ]]; then
+    bash_completion=$PREFIX/share/bash-completion/bash_completion
+  fi
+  add_to_profile bash_completion "if [[ \$- == *i* && -z \${BASH_COMPLETION_VERSINFO-} && -r $bash_completion ]] && ! shopt -oq posix; then
+  source $bash_completion
+fi"
 }
 
 function terraform_install() {
