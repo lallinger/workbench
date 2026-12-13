@@ -550,20 +550,31 @@ function go_install() {
   else
     export GO_PATH_BASE=/usr/local
     export GO_PATH=$GO_PATH_BASE/go
-    GO_VERSION=$($_CURL https://go.dev/VERSION?m=text | cut -d' ' -f3 | tr -d 'go')
-    if [[ "$(installed_version go version)" == "$GO_VERSION" ]]; then
+    # first line is the version: "go1.25.5"
+    GO_VERSION=$($_CURL -f 'https://go.dev/VERSION?m=text' | sed -n '1s/^go//p')
+    if [[ -z "$GO_VERSION" ]]; then
+      log_red "could not determine the latest go version from https://go.dev/VERSION?m=text" >&2
+      return 1
+    fi
+
+    # asks the go in GO_PATH itself: "go" on PATH may be missing (ssh host ./setup.sh doesn't load .bashrc) or
+    # another installation, e.g. apt's golang
+    if [[ "$(installed_version "$GO_PATH/bin/go" version)" == "$GO_VERSION" ]]; then
       echo "go $GO_VERSION already installed, skipping download"
     else
-      go version >/dev/null && log_red "Found pre-existing go version. reinstalling..." && $USE_SUDO rm -rf $GO_PATH
       tmpdir="$(mktemp -d)"
-      $_WGET https://go.dev/dl/go$GO_VERSION.linux-$PKG_ARCH.tar.gz -O "$tmpdir/go.tar.gz"
+      $_WGET "https://go.dev/dl/go$GO_VERSION.linux-$PKG_ARCH.tar.gz" -O "$tmpdir/go.tar.gz"
+      # never extract over an existing tree (Go's install docs): files removed upstream would linger and can break
+      # builds. Removed only once the download succeeded, so a failed one keeps the old version working.
+      $USE_SUDO rm -rf "$GO_PATH"
       $USE_SUDO tar -C $GO_PATH_BASE -xzf "$tmpdir/go.tar.gz"
       rm -rf "$tmpdir"
     fi
   fi
 
-  add_to_profile go 'export PATH="$PATH:'$GO_PATH/bin':'$GO_HOME/bin'"'
-  export PATH="$PATH:$GO_PATH/bin:$GO_HOME/bin"
+  # GO_PATH/bin first, so this go wins over other ones on PATH (apt's golang); go install targets in GO_HOME/bin last
+  add_to_profile go "export PATH=\"$GO_PATH/bin:\$PATH:$GO_HOME/bin\""
+  export PATH="$GO_PATH/bin:$PATH:$GO_HOME/bin"
   go version
 }
 
