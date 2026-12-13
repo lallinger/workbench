@@ -85,6 +85,18 @@ exec $PROOT_DNS_CERTS $PROOT_BIN_PATH/$1 \"\$@\"" >"$BIN_PATH/$1"
   chmod +x "$BIN_PATH/$1"
 }
 
+# Puts a downloaded linux build that uses the network in place as $BIN_PATH/<name>. On Termux behind the proot wrapper:
+# without it, it can't resolve any host name there.
+# usage: install_linux_bin "$tmpdir/argocd" argocd
+install_linux_bin() {
+  if [[ "$TERMUX" == "true" ]]; then
+    mv -f "$1" "$PROOT_BIN_PATH/$2"
+    proot_wrapper "$2"
+  else
+    $USE_SUDO mv -f "$1" "$BIN_PATH/$2"
+  fi
+}
+
 # Writes code into $_bashrc as a block between the lines "#<section>" and "#/<section>", replacing the block if it
 # already exists. Only lines consisting of exactly these markers count: matched as substrings, a comment like
 # "#gopls ..." started a second block of the go section, which then got deleted up to the end of the file.
@@ -477,7 +489,7 @@ function netshoot_install() {
     tmpdir="$(mktemp -d)"
     $_WGET https://github.com/nilic/kubectl-netshoot/releases/download/v0.1.0/kubectl-netshoot_v0.1.0_linux_$PKG_ARCH.tar.gz -O "$tmpdir/netshoot.tar.gz"
     tar -xvf "$tmpdir/netshoot.tar.gz" -C "$tmpdir"
-    $USE_SUDO mv -f "$tmpdir/kubectl-netshoot" $BIN_PATH/netshoot
+    install_linux_bin "$tmpdir/kubectl-netshoot" netshoot
     rm -rf "$tmpdir"
     if [[ "$TERMUX" == "true" ]]; then
       :
@@ -627,12 +639,12 @@ function docker_install() {
       # the device's own architecture: 64-bit only phones can't run the 32-bit arm-v7 build
       $_WGET https://github.com/moby/buildkit/releases/latest/download/buildkit-v$VERSION.linux-$PKG_ARCH.tar.gz -O "$tmpdir/buildkit.tar.gz"
       tar -xvf "$tmpdir/buildkit.tar.gz" -C "$tmpdir"
-      mv -f "$tmpdir/bin/buildctl" $BIN_PATH
+      install_linux_bin "$tmpdir/bin/buildctl" buildctl
       rm -rf "$tmpdir"
     fi
 
     add_to_profile docker 'function dbt () {
-  $PROOT_DNS_CERTS buildctl --addr=$BUILDKIT_SERVER build --frontend dockerfile.v0 --local context=. --local dockerfile=. --output type=image,name=$1,push=true
+  buildctl --addr=$BUILDKIT_SERVER build --frontend dockerfile.v0 --local context=. --local dockerfile=. --output type=image,name=$1,push=true
 }
 
 function run-it() {
@@ -695,7 +707,7 @@ function kyverno_install() {
     tmpdir="$(mktemp -d)"
     $_WGET https://github.com/kyverno/kyverno/releases/download/v$VERSION/kyverno-cli_v${VERSION}_linux_${F_ARCH}.tar.gz -O "$tmpdir/kyverno.tar.gz"
     tar -xvf "$tmpdir/kyverno.tar.gz" -C "$tmpdir"
-    $USE_SUDO mv "$tmpdir/kyverno" $BIN_PATH
+    install_linux_bin "$tmpdir/kyverno" kyverno
     rm -rf "$tmpdir"
   fi
 
@@ -715,7 +727,7 @@ function istioctl_install() {
     # pin the version we compared against; otherwise downloadIstio picks its own. It extracts into the current directory
     tmpdir="$(mktemp -d)"
     (cd "$tmpdir" && $_CURL -L https://istio.io/downloadIstio | ISTIO_VERSION=$VERSION sh -)
-    $USE_SUDO mv "$tmpdir"/istio-*/bin/istioctl $BIN_PATH
+    install_linux_bin "$tmpdir"/istio-*/bin/istioctl istioctl
     rm -rf "$tmpdir"
   fi
 
@@ -739,7 +751,7 @@ function silo_install() {
     tmpdir="$(mktemp -d)"
     $_WGET https://github.com/pgsty/mc/releases/download/$VERSION/mcli_${PKG_VERSION}_linux_$PKG_ARCH.tar.gz -O "$tmpdir/mcli.tar.gz"
     tar --no-same-owner -xzf "$tmpdir/mcli.tar.gz" -C "$tmpdir" mcli # as root tar would keep the archive's uid 1001
-    $USE_SUDO mv -f "$tmpdir/mcli" $BIN_PATH
+    install_linux_bin "$tmpdir/mcli" mcli
     rm -rf "$tmpdir"
   fi
 
@@ -818,7 +830,7 @@ function talosctl_install() {
     $_WGET "https://github.com/siderolabs/talos/releases/download/v$VERSION/sha256sum.txt" -O "$tmpdir/sha256sum.txt"
     (cd "$tmpdir" && grep " $asset\$" sha256sum.txt | sha256sum -c -)
     chmod +x "$tmpdir/$asset"
-    $USE_SUDO mv -f "$tmpdir/$asset" "$BIN_PATH/talosctl"
+    install_linux_bin "$tmpdir/$asset" talosctl
     rm -rf "$tmpdir"
   fi
 
@@ -887,7 +899,7 @@ function argocd_install() {
     tmpdir="$(mktemp -d)"
     $_WGET https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-$PKG_ARCH -O "$tmpdir/argocd"
     chmod +x "$tmpdir/argocd"
-    $USE_SUDO mv -f "$tmpdir/argocd" $BIN_PATH
+    install_linux_bin "$tmpdir/argocd" argocd
     rm -rf "$tmpdir"
   fi
 
@@ -914,7 +926,7 @@ function virtctl_install() {
     tmpdir="$(mktemp -d)"
     $_WGET https://github.com/kubevirt/kubevirt/releases/download/${VERSION}/virtctl-${VERSION}-linux-$PKG_ARCH -O "$tmpdir/virtctl"
     chmod +x "$tmpdir/virtctl"
-    $USE_SUDO mv -f "$tmpdir/virtctl" $BIN_PATH
+    install_linux_bin "$tmpdir/virtctl" virtctl
     rm -rf "$tmpdir"
   fi
 

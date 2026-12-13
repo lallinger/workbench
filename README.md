@@ -100,6 +100,8 @@ pushd workbench
 
 There is no claude build for Android: on Termux setup.sh installs it with [claude-code-android](https://github.com/ferrumclaudepilgrim/claude-code-android), which runs the official linux-arm64 build through glibc-runner. Its launcher checks for a new claude release once a day; every run of setup.sh also refreshes the launcher itself. opencode has no Android build either: it comes from the signed apt repository of [opencode-bionic](https://github.com/bd-loser/opencode-bionic), which builds every upstream release natively for Termux, and gets updated with the other packages. oc and krew have no Android build and get skipped.
 
+Linux builds that use the network (terraform, vault, bws, argocd, talosctl, istioctl, virtctl, kyverno, mcli, netshoot, buildctl) run through proot: without it they can't resolve any host name on Android. Through proot they use the DNS servers in `$PREFIX/etc/resolv.conf`, Google's by default, so host names only your local DNS server knows don't resolve for them unless you put it in there.
+
 ## Docker
 
 If you prefer working in a docker environment you can use the pre-built image containing everything:
