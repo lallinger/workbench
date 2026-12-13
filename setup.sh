@@ -2105,14 +2105,11 @@ function miscelanious_install() {
       mv -f $tmpdir/fonts/JetBrainsMonoNerdFont-Regular.ttf $FONT_FOLDER/$FONT_NAME &&
       rm -rf $tmpdir)
 
-  INPUTRC_LINE='set completion-ignore-case On'
-  if [[ "$(grep -cxF "$INPUTRC_LINE" "$INPUTRC_LOCATION" 2>/dev/null)" != "1" ]]; then
-    # earlier versions appended this on every run: collapse any duplicates into a single line
-    if [[ -f "$INPUTRC_LOCATION" ]]; then
-      $USE_SUDO sed -i '/^set completion-ignore-case On$/d' "$INPUTRC_LOCATION"
-    fi
-    echo "$INPUTRC_LINE" | $USE_SUDO tee -a "$INPUTRC_LOCATION" >/dev/null
-  fi
+  # In ~/.inputrc, not in the system file: that's a config file of the readline package, and once changed, a readline
+  # update that changes it too stops at a dpkg prompt. With a ~/.inputrc readline skips the system file, so it's included.
+  local inputrc=$HOME/.inputrc inputrc_line='set completion-ignore-case On'
+  [[ -f "$inputrc" ]] || echo "\$include $INPUTRC_LOCATION" >"$inputrc"
+  grep -qxF "$inputrc_line" "$inputrc" || echo "$inputrc_line" >>"$inputrc"
 
   zoxide init bash >completion_zoxide
   $USE_SUDO mv -f completion_zoxide $COMPLETION_FOLDER/zoxide
