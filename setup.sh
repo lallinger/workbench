@@ -241,12 +241,13 @@ function kustomize_install() {
     echo "kustomize $VERSION already installed, skipping download"
   else
     if [[ "$TERMUX" == "true" ]]; then
-      git clone https://github.com/kubernetes-sigs/kustomize.git
-      pushd kustomize
+      tmpdir="$(mktemp -d)"
+      git clone https://github.com/kubernetes-sigs/kustomize.git "$tmpdir/kustomize"
+      pushd "$tmpdir/kustomize"
       git checkout kustomize/v$VERSION
       make kustomize
       popd
-      rm -rf kustomize
+      rm -rf "$tmpdir"
     else
       # direct download instead of hack/install_kustomize.sh, which queries the GitHub API itself (rate limit)
       tmpdir="$(mktemp -d)"
@@ -446,12 +447,13 @@ function kubectx_install() {
   log_red "Installing kubectx"
 
   # skip version check, seems to very rarely get updates but not releases..just use master as it's just a bash script
-  git clone https://github.com/ahmetb/kubectx.git
-  pushd kubectx
+  tmpdir="$(mktemp -d)"
+  git clone https://github.com/ahmetb/kubectx.git "$tmpdir/kubectx"
+  pushd "$tmpdir/kubectx"
   $USE_SUDO mv -f kubectx $BIN_PATH
   $USE_SUDO mv -f kubens $BIN_PATH
   popd
-  rm -rf kubectx
+  rm -rf "$tmpdir"
 
   if [[ "$TERMUX" == "true" ]]; then
     :
@@ -709,10 +711,11 @@ function istioctl_install() {
   if [[ "$(installed_version istioctl version --remote=false)" == "$VERSION" ]]; then
     echo "istioctl $VERSION already installed, skipping download"
   else
-    # pin the version we compared against; otherwise downloadIstio picks its own
-    $_CURL -L https://istio.io/downloadIstio | ISTIO_VERSION=$VERSION sh -
-    $USE_SUDO mv istio-*/bin/istioctl $BIN_PATH
-    rm -rf istio-*
+    # pin the version we compared against; otherwise downloadIstio picks its own. It extracts into the current directory
+    tmpdir="$(mktemp -d)"
+    (cd "$tmpdir" && $_CURL -L https://istio.io/downloadIstio | ISTIO_VERSION=$VERSION sh -)
+    $USE_SUDO mv "$tmpdir"/istio-*/bin/istioctl $BIN_PATH
+    rm -rf "$tmpdir"
   fi
 
   istioctl completion bash >completion_istioctl
@@ -776,14 +779,15 @@ function ccat_install() {
     echo "ccat $VERSION already installed, skipping build"
   else
     if [[ "$TERMUX" == "true" ]]; then
-      git clone https://github.com/batmac/ccat.git
-      pushd ccat
+      tmpdir="$(mktemp -d)"
+      git clone https://github.com/batmac/ccat.git "$tmpdir/ccat"
+      pushd "$tmpdir/ccat"
       git checkout v$VERSION
       sed -i 's/var Default = BuildDefaultAndTest/var Default = BuildDefault/g' magefiles/magefile.go
       make build
       mv -f ccat $BIN_PATH
       popd
-      rm -rf ccat
+      rm -rf "$tmpdir"
     else
       tmpdir="$(mktemp -d)"
       $_WGET https://github.com/batmac/ccat/releases/download/v$VERSION/ccat-$VERSION-linux-$PKG_ARCH.tar.gz -O "$tmpdir/ccat.tar.gz"
@@ -850,12 +854,13 @@ function operator_sdk_install() {
     echo "operator-sdk $VERSION already installed, skipping build"
   else
     if [[ "$TERMUX" == "true" ]]; then
-      git clone https://github.com/operator-framework/operator-sdk.git
-      pushd operator-sdk
+      tmpdir="$(mktemp -d)"
+      git clone https://github.com/operator-framework/operator-sdk.git "$tmpdir/operator-sdk"
+      pushd "$tmpdir/operator-sdk"
       git checkout v$VERSION
       make install
       popd
-      rm -rf operator-sdk
+      rm -rf "$tmpdir"
     else
       tmpdir="$(mktemp -d)"
       $_WGET https://github.com/operator-framework/operator-sdk/releases/latest/download/operator-sdk_linux_${PKG_ARCH} -O "$tmpdir/operator-sdk"
