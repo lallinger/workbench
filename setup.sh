@@ -65,6 +65,16 @@ installed_version() {
   "$@" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true
 }
 
+# Runs a command as root for everything that depends on the environment (apt, npm, installers): sudo resets it
+# (env_reset), so an exported DEBIAN_FRONTEND or proxy never arrived. Passed explicitly via env instead, which also
+# works without sudo (running as root, Termux) where it just sets them for the command.
+# usage: as_root apt-get install -y jq
+as_root() {
+  $USE_SUDO env DEBIAN_FRONTEND=noninteractive \
+    ${http_proxy:+"http_proxy=$http_proxy"} ${https_proxy:+"https_proxy=$https_proxy"} ${no_proxy:+"no_proxy=$no_proxy"} \
+    "$@"
+}
+
 # Writes code into $_bashrc as a block between the lines "#<section>" and "#/<section>", replacing the block if it
 # already exists. Only lines consisting of exactly these markers count: matched as substrings, a comment like
 # "#gopls ..." started a second block of the go section, which then got deleted up to the end of the file.
@@ -135,9 +145,9 @@ function prepare() {
   export TZ=Europe/Berlin
   export DEBIAN_FRONTEND=noninteractive
 
-  $USE_SUDO apt update
-  $USE_SUDO apt install -y curl wget git bash-completion jq
-  $USE_SUDO apt upgrade -y
+  as_root apt-get update
+  as_root apt-get install -y curl wget git bash-completion jq
+  as_root apt-get upgrade -y --with-new-pkgs # what "apt upgrade" does: may install new dependencies
 
   source $HOME/.workbench || echo "no customization found"
 }
@@ -244,7 +254,7 @@ function helm_install() {
     # "true", with our exported USE_SUDO=sudo it would try to copy into /usr/local/bin as the normal user.
     tmpdir="$(mktemp -d)"
     $_WGET https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 -O "$tmpdir/get-helm-4"
-    $USE_SUDO bash "$tmpdir/get-helm-4"
+    as_root bash "$tmpdir/get-helm-4"
     rm -rf "$tmpdir"
   fi
 
@@ -471,7 +481,7 @@ function k9s_install() {
       tmpdir="$(mktemp -d)"
       $_WGET https://github.com/derailed/k9s/releases/latest/download/k9s_linux_$PKG_ARCH.deb -O "$tmpdir/k9s.deb"
       $USE_SUDO cp "$tmpdir/k9s.deb" /tmp/
-      $USE_SUDO apt install -y --fix-missing /tmp/k9s.deb
+      as_root apt-get install -y --fix-missing /tmp/k9s.deb
       rm -rf "$tmpdir"
     fi
   fi
@@ -595,7 +605,7 @@ function run-it() {
     return
   fi
 
-  $USE_SUDO apt -y install docker.io docker-buildx
+  as_root apt-get -y install docker.io docker-buildx
 
   docker completion bash >completion_docker
   $USE_SUDO mv -f completion_docker $COMPLETION_FOLDER/docker
@@ -785,7 +795,7 @@ function python_install() {
     apt install -y python
     pip install pipx
   else
-    $USE_SUDO apt install -y python3 python3-pip python-is-python3 python3-setuptools pip pipx
+    as_root apt-get install -y python3 python3-pip python-is-python3 python3-setuptools pip pipx
   fi
   python --version
 }
@@ -880,8 +890,6 @@ complete -F __start_virtctl vc"
 function neovim_install() {
   log_red "Installing neovim"
 
-  export USE_SUDO_PROXY="$USE_SUDO"
-
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y npm
     apt install -y ruby neovim lua54 luarocks lua-language-server rust
@@ -889,18 +897,14 @@ function neovim_install() {
     add_to_profile stylua 'export PATH=$PATH:$HOME/.cargo/bin'
     go install github.com/hashicorp/terraform-ls@latest
   else
-    if [ -n "$http_proxy" ]; then
-      export USE_SUDO_PROXY="$USE_SUDO https_proxy=$https_proxy"
-    fi
-
     # libatomic1: needed by the official node binaries; build-essential: make/gcc for the luarocks + luasocket
     # builds below. Both used to come along with apt's npm.
-    $USE_SUDO apt -y install ruby-full fd-find lua5.4 liblua5.4-0 liblua5.4-dev build-essential libatomic1
+    as_root apt-get -y install ruby-full fd-find lua5.4 liblua5.4-0 liblua5.4-dev build-essential libatomic1
 
     # node comes from n, not from apt's npm: that one pulls in ~540 packages (~750 MB) whose node n shadows anyway.
     # Bootstrap n directly when it's missing; afterwards npm keeps it updated.
     if ! command -v n >/dev/null; then
-      $_CURL -fL https://raw.githubusercontent.com/tj/n/master/bin/n | $USE_SUDO_PROXY bash -s install lts
+      $_CURL -fL https://raw.githubusercontent.com/tj/n/master/bin/n | as_root bash -s install lts
     fi
 
     if [ -n "$http_proxy" ]; then
@@ -909,11 +913,11 @@ function neovim_install() {
       npm config set https-proxy $http_proxy
     fi
 
-    $USE_SUDO npm install -g n
-    $USE_SUDO_PROXY n lts
+    as_root npm install -g n
+    as_root n lts
 
-    $USE_SUDO_PROXY npm config set allow-scripts=tree-sitter-cli --location=user
-    $USE_SUDO_PROXY npm install -g tree-sitter-cli
+    as_root npm config set allow-scripts=tree-sitter-cli --location=user
+    as_root npm install -g tree-sitter-cli
 
     # tarball instead of AppImage: AppImages need FUSE, which containers and minimal hosts don't have.
     # Checks /opt/nvim explicitly so an old AppImage in $BIN_PATH gets replaced too.
@@ -940,8 +944,8 @@ function neovim_install() {
     pushd $tmpdir
     tar -xvf luarocks.tar.gz
     pushd luarocks-*
-    $USE_SUDO_PROXY bash -c './configure && make && make install'
-    $USE_SUDO_PROXY luarocks install luasocket
+    as_root bash -c './configure && make && make install'
+    as_root luarocks install luasocket
     popd
     popd
     $USE_SUDO rm -rf "$tmpdir"
@@ -1036,7 +1040,7 @@ export VISUAL=nvim"
     echo 'vim.opt.smoothscroll = false' >$HOME/.config/nvim/lua/config/options.lua
   fi
 
-  $USE_SUDO_PROXY gem install --no-document neovim
+  as_root gem install --no-document neovim
 
   export OSC52_FIX='-- fix for terminal copy/paste timeout
 function no_paste(reg)
@@ -1154,7 +1158,7 @@ function codex_install() {
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y codex
   else
-    $USE_SUDO npm i -g @openai/codex
+    as_root npm i -g @openai/codex
   fi
 
   codex completion bash >completion_codex
@@ -1767,7 +1771,7 @@ function linux_desktop_install() {
     return 0
   fi
 
-  $USE_SUDO apt install xfce4-settings thunar brave-browser terminator
+  as_root apt-get install xfce4-settings thunar brave-browser terminator
   xdg-mime default thunar.desktop inode/directory application/x-gnome-saved-search
   echo '[Default Applications]
 text/html=brave-browser.desktop
@@ -1959,7 +1963,7 @@ application/gzip=thunar.desktop;' >$HOME/.config/mimeapps.list
 
 function miscelanious_install() {
   log_red "Installing miscelanious"
-  $USE_SUDO apt install -y duf gdu dos2unix rclone zoxide htop net-tools tree lsd tmux unzip fastfetch parallel
+  as_root apt-get install -y duf gdu dos2unix rclone zoxide htop net-tools tree lsd tmux unzip fastfetch parallel
 
   FONT_FOLDER=$HOME/.local/share/fonts
   FONT_NAME="JetBrainsMonoNerdFont-Regular.ttf"
@@ -1970,7 +1974,7 @@ function miscelanious_install() {
     FONT_FOLDER=$HOME/.termux
     FONT_NAME=font.ttf
   else
-    $USE_SUDO apt install -y iotop bind9-dnsutils net-tools sqlite3 apache2-utils # apache2-utils => needed for htpasswd for argocd bcrypt
+    as_root apt-get install -y iotop bind9-dnsutils net-tools sqlite3 apache2-utils # apache2-utils => needed for htpasswd for argocd bcrypt
   fi
 
   mkdir -p $FONT_FOLDER

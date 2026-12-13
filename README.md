@@ -71,7 +71,7 @@ INSTALL_ONLY=(
 )
 
 function custom_install() {
-  $USE_SUDO apt install -y sway foot
+  as_root apt-get install -y sway foot
   echo 'default_border pixel 0
 for_window [app_id="foot"] floating disable
 exec bash -c "foot tmux || pkill sway && pkill sway"
