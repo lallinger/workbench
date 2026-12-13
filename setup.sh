@@ -345,12 +345,29 @@ function oc_install() {
     return
   fi
 
-  # version check pain in the ass...
-  tmpdir="$(mktemp -d)"
-  $_WGET https://mirror.openshift.com/pub/openshift-v4/clients/ocp/latest/openshift-client-linux.tar.gz -O "$tmpdir/oc.tar.gz"
-  tar -xvf "$tmpdir/oc.tar.gz" -C "$tmpdir"
-  $USE_SUDO mv "$tmpdir/oc" $BIN_PATH
-  rm -rf "$tmpdir"
+  local mirror=https://mirror.openshift.com/pub/openshift-v4/clients/ocp
+  # release.txt starts with "Name: <version>". awk reads all of it, exiting at the first match would make curl fail
+  # writing into the closed pipe (pipefail)
+  VERSION=$($_CURL -fL "$mirror/latest/release.txt" | awk '/^Name:/ && !version { version = $2 } END { print version }')
+  if [[ -z "$VERSION" ]]; then
+    log_red "could not determine the latest oc version from $mirror/latest/release.txt" >&2
+    return 1
+  fi
+
+  if [[ "$(installed_version oc version --client)" == "$VERSION" ]]; then
+    echo "oc $VERSION already installed, skipping download"
+  else
+    # openshift-client-linux-<version> is amd64, other architectures carry theirs: openshift-client-linux-arm64-<version>
+    local arch_suffix=
+    if [[ "$PKG_ARCH" != "amd64" ]]; then
+      arch_suffix=-$PKG_ARCH
+    fi
+    tmpdir="$(mktemp -d)"
+    $_WGET "$mirror/$VERSION/openshift-client-linux$arch_suffix-$VERSION.tar.gz" -O "$tmpdir/oc.tar.gz"
+    tar -xzf "$tmpdir/oc.tar.gz" -C "$tmpdir" oc # the archive also contains a kubectl
+    $USE_SUDO mv -f "$tmpdir/oc" "$BIN_PATH"
+    rm -rf "$tmpdir"
+  fi
 
   oc completion bash >completion_oc
   $USE_SUDO mv -f completion_oc $COMPLETION_FOLDER/oc
