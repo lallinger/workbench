@@ -1954,7 +1954,7 @@ function miscelanious_install() {
     FONT_FOLDER=$HOME/.termux
     FONT_NAME=font.ttf
   else
-    $USE_SUDO apt install -y iotop dropbear bind9-dnsutils net-tools sqlite3 apache2-utils # apache2-utils => needed for htpasswd for argocd bcrypt
+    $USE_SUDO apt install -y iotop bind9-dnsutils net-tools sqlite3 apache2-utils # apache2-utils => needed for htpasswd for argocd bcrypt
   fi
 
   mkdir -p $FONT_FOLDER
