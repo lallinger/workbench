@@ -1754,7 +1754,7 @@ source $HOME/.secure_vars"
   touch $HOME/.secure_vars
   chmod 600 $HOME/.secure_vars
   source $HOME/.secure_vars
-  log_red "Set BWS_ACCESS_TOKEN in $HOME/secure_vars"
+  log_red "Set BWS_ACCESS_TOKEN in $HOME/.secure_vars"
   bws --version
 }
 
