@@ -153,7 +153,12 @@ function prepare() {
     export PKG_ARCH=arm64
   fi
 
-  termux-info && export TERMUX=true || export TERMUX=false
+  # only checks that termux-info exists: running it took about 4 seconds and printed a whole device report
+  if command -v termux-info >/dev/null; then
+    export TERMUX=true
+  else
+    export TERMUX=false
+  fi
   echo TERMUX enabled: $TERMUX
   if [[ "$TERMUX" == "true" ]]; then
     :
@@ -1134,7 +1139,13 @@ vim.g.clipboard = {
 }
 vim.opt.clipboard = "unnamedplus"'
 
-  termux-info && log_red "on termux" && echo "$OSC52_FIX_TERMUX" >>$HOME/.config/nvim/init.lua || (log_red "on normal linux" && echo "$OSC52_FIX" >>$HOME/.config/nvim/init.lua)
+  if [[ "$TERMUX" == "true" ]]; then
+    log_red "on termux"
+    echo "$OSC52_FIX_TERMUX" >>$HOME/.config/nvim/init.lua
+  else
+    log_red "on normal linux"
+    echo "$OSC52_FIX" >>$HOME/.config/nvim/init.lua
+  fi
 
 }
 
