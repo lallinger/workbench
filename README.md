@@ -30,7 +30,7 @@ export NEOVIM_SOURCE_GIT="https://github.com/your/neovim"
 # Choose the components to install, all of them by default. Uncomment entries in at most one of the two lists below,
 # setup.sh aborts if both have entries. Component names are the setup.sh install functions without "_install".
 #   kubectx, kubectl_neat, netshoot and virtctl need krew; kubectx, kubecolor and virtctl need kubectl
-#   kubecolor needs go, on Termux so do kustomize, ccat, operator_sdk, vault and neovim (built from source there)
+#   kubecolor needs go, on Termux so do kustomize, ccat, operator_sdk and neovim (built from source there)
 
 #INSTALL_NOT=(
 INSTALL_ONLY=(

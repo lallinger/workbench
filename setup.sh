@@ -1775,29 +1775,37 @@ function vault_install() {
   log_red "Installing vault"
 
   VERSION=$(gh_latest hashicorp/vault)
-  if [[ "$(installed_version vault version)" == "$VERSION" ]]; then
-    echo "vault $VERSION already installed, skipping build"
+  # Termux: the binary behind the proot wrapper, run directly, printing its version needs neither DNS nor certificates.
+  # A vault built from source by earlier versions of this script doesn't count, the wrapper replaces it.
+  local vault_bin=vault
+  if [[ "$TERMUX" == "true" ]]; then
+    vault_bin=$BIN_PATH/_vault
+  fi
+  if [[ "$(installed_version "$vault_bin" version)" == "$VERSION" ]]; then
+    echo "vault $VERSION already installed, skipping download"
   else
+    tmpdir="$(mktemp -d)"
+    $_WGET https://releases.hashicorp.com/vault/$VERSION/vault_${VERSION}_linux_${PKG_ARCH}.zip -O "$tmpdir/vault.zip"
+    unzip "$tmpdir/vault.zip" -d "$tmpdir"
     if [[ "$TERMUX" == "true" ]]; then
-      git clone https://github.com/hashicorp/vault.git
-      pushd vault
-      git checkout v$VERSION
-      log_red "building vault may take quite some time depending on your device!"
-      make bootstrap || echo "ignore make bootstrap error"
-      make
-      mv -f bin/vault $BIN_PATH
-      popd
-      rm -rf vault
+      # No vault build for Android, the linux one runs through the proot wrapper below like terraform. Building it from
+      # source took so much memory that Android killed Termux, with the build and everything else running in it.
+      mv -f "$tmpdir/vault" $BIN_PATH/_vault
     else
-      tmpdir="$(mktemp -d)"
-      $_WGET https://releases.hashicorp.com/vault/$VERSION/vault_${VERSION}_linux_${PKG_ARCH}.zip -O "$tmpdir/vault.zip"
-      unzip "$tmpdir/vault.zip" -d "$tmpdir"
       $USE_SUDO mv -f "$tmpdir/vault" $BIN_PATH
-      rm -rf "$tmpdir"
     fi
+    rm -rf "$tmpdir"
   fi
 
-  vault -autocomplete-install || echo "vault autocomplete already installed"
+  if [[ "$TERMUX" == "true" ]]; then
+    # on every run, so a vault built from source by earlier versions of this script gets replaced too
+    proot_wrapper vault
+    # Not -autocomplete-install: without $USER, which Termux doesn't set, the linux build doesn't find the home directory
+    # and installs nothing. It would also complete with _vault directly, where secret paths read from the server lack DNS.
+    add_to_profile vault "complete -C $BIN_PATH/vault vault"
+  else
+    vault -autocomplete-install || echo "vault autocomplete already installed"
+  fi
   vault version
 }
 
