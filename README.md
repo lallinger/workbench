@@ -102,6 +102,8 @@ There is no claude build for Android: on Termux setup.sh installs it with [claud
 
 Linux builds that use the network (terraform, vault, bws, argocd, talosctl, istioctl, virtctl, kyverno, mcli, netshoot, buildctl) run through proot: without it they can't resolve any host name on Android. Through proot they use the DNS servers in `$PREFIX/etc/resolv.conf`, Google's by default, so host names only your local DNS server knows don't resolve for them unless you put it in there.
 
+setup.sh also relies on two companion apps of Termux, install them from the same source as Termux itself: [Termux:API](https://github.com/termux/termux-api) for the clipboard in neovim (without the app termux-clipboard-get/-set hang) and [Termux:Boot](https://github.com/termux/termux-boot), which runs the boot script `~/.termux/boot/start.sh` that setup.sh writes (wake lock and sshd) when the device starts.
+
 ## Docker
 
 If you prefer working in a docker environment you can use the pre-built image containing everything:
