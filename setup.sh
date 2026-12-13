@@ -238,6 +238,28 @@ function helm_install() {
   helm version
 }
 
+# Alias that tab-completes like the command it stands for: "kgp <TAB>" offers the pods like "kubectl get pods <TAB>".
+# Writes the alias and its completion to $HOME/.kubectl_aliases (created by kubectl_install), the kubectl completion
+# expands the alias itself (__kubectl_expand_alias). Defining an alias again replaces it, so this can also be used in
+# custom_install of $HOME/.workbench, to add own aliases or to change the built-in ones.
+# usage: kubectl_alias "kubectl get pods" kgp
+kubectl_alias() {
+  local command=$1 name=$2 aliases=$HOME/.kubectl_aliases
+  if [[ "$command" != kubectl && "$command" != "kubectl "* || ! "$name" =~ ^[[:alnum:]_-]+$ ]]; then
+    log_red "kubectl_alias: invalid alias '$name' for '$command', usage: kubectl_alias \"kubectl get pods\" kgp" >&2
+    return 1
+  fi
+  if [[ ! -f "$aliases" ]]; then
+    log_red "kubectl_alias: skipping $name, kubectl is not installed ($aliases missing)" >&2
+    return 0
+  fi
+
+  sed -i "/^alias $name=/d;/^complete .* $name\$/d" "$aliases"
+  # -o default like kubectl's own registration: falls back to file names when kubectl has no suggestions
+  echo "alias $name=\"$command\"
+complete -o default -F __start_kubectl $name" >>"$aliases"
+}
+
 function kubectl_install() {
   log_red "Installing kubectl"
 
@@ -257,107 +279,47 @@ function kubectl_install() {
   fi
 
   kubectl completion bash >completion_kubectl
+  # Makes aliases created via kubectl_alias complete like the command they stand for: __start_kubectl calls this
+  # right before asking kubectl for completions. It expands the alias in the local words and cword of
+  # __start_kubectl (bash variables are dynamically scoped), e.g. "kgp a<TAB>": words (kgp a), cword 1
+  # -> words (kubectl get pods a), cword 3. Generic, aliases need no completion code of their own.
+  cat >>completion_kubectl <<'EOF'
 
-  section=custom_kubectl_completion
-  code='\
-    __kubectl_debug "=========== starting alias manipulation ==========="\
-    __kubectl_debug "in prev '"'"'${prev}'"'"' words '"'"'${words[*]}'"'"', cword '"'"'$cword'"'"'"\
-    if [[ "${words[0]}" == "k" ]] ; then\
-        __kubectl_debug  "called k"\
-        words=("kubectl" "${words[@]:1}")\
-        prev="kubectl"\
-    elif [[ "${words[0]}" == "ka" ]] ; then\
-        __kubectl_debug  "called ka"\
-        words=("kubectl" "apply" "${words[@]:1}")\
-        cword=$(($cword+1))\
-        prev="apply"\
-    elif [[ "${words[0]}" == "kak" ]] ; then\
-        __kubectl_debug  "called kak"\
-        words=("kubectl" "apply" "-k" "${words[@]:1}")\
-        cword=$(($cword+2))\
-        prev="-k"\
-    elif [[ "${words[0]}" == "kaf" ]] ; then\
-        __kubectl_debug  "called kaf"\
-        words=("kubectl" "apply" "-f" "${words[@]:1}")\
-        cword=$(($cword+2))\
-        prev="-f"\
-    elif [[ "${words[0]}" == "krm" ]] ; then\
-        __kubectl_debug  "called krm"\
-        words=("kubectl" "delete" "${words[@]:1}")\
-        cword=$(($cword+1))\
-        prev="delete"\
-    elif [[ "${words[0]}" == "krma" ]] ; then\
-        __kubectl_debug  "called krma"\
-        words=("kubectl" "delete" "--all" "${words[@]:1}")\
-        cword=$(($cword+2))\
-        prev="--all"\
-    elif [[ "${words[0]}" == "kg" ]] ; then\
-        __kubectl_debug  "called kg"\
-        words=("kubectl" "get" "${words[@]:1}")\
-        cword=$(($cword+1))\
-        prev="get"\
-    elif [[ "${words[0]}" == "kgp" ]] ; then\
-        __kubectl_debug  "called kgp"\
-        words=("kubectl" "get" "pods" "${words[@]:1}")\
-        cword=$(($cword+2))\
-        prev="pod"\
-    elif [[ "${words[0]}" == "krmk" ]] ; then\
-        __kubectl_debug  "called krmk"\
-        words=("kubectl" "delete" "-k" "${words[@]:1}")\
-        cword=$(($cword+2))\
-        prev="-k"\
-    elif [[ "${words[0]}" == "krmf" ]] ; then\
-        __kubectl_debug  "called krmf"\
-        words=("kubectl" "delete" "-f" "${words[@]:1}")\
-        cword=$(($cword+2))\
-        prev="-f"\
-    elif [[ "${words[0]}" == "kcns" ]] ; then\
-        __kubectl_debug  "called kcns"\
-        words=("kubectl" "create" "ns" "${words[@]:1}")\
-        cword=$(($cword+2))\
-        prev="ns"\
-    else \
-        __kubectl_debug "${words[0]} is not a known alias => not manipulating"\
-        unmanipulated=un\
-    fi\
-    __kubectl_debug "${unmanipulated}manipulated prev '"'"'${prev}'"'"' words '"'"'${words[*]}'"'"', cword '"'"'$cword'"'"'"\
-'
-
-  grep "#$section" completion_kubectl && (echo "found section $section, replacing" && sed -i "/#$section/,/#\/$section/d" completion_kubectl && sed -i '/^$/N;/\n$/s/\n//;P;D' completion_kubectl) || echo -n
-  sed -i '/__kubectl_debug "========= starting completion logic =========="/a'"\
-#$section$code#\/$section" completion_kubectl
-  sed -i 's/__kubectl_debug "========= starting completion logic =========="//g' completion_kubectl
-  sed -i "/#\/$section/a"'\
-    __kubectl_debug "========= starting completion logic =========="' completion_kubectl
+# added by workbench setup.sh, see kubectl_install there
+__kubectl_expand_alias()
+{
+    local expansion=${BASH_ALIASES[${words[0]}]-}
+    local -a alias_words
+    if [[ "$expansion" != kubectl && "$expansion" != "kubectl "* ]]; then
+        return
+    fi
+    read -ra alias_words <<<"$expansion"
+    words=("${alias_words[@]}" "${words[@]:1}")
+    cword=$((cword + ${#alias_words[@]} - 1))
+    __kubectl_debug "expanded alias to words '${words[*]}', cword '$cword'"
+}
+EOF
+  local anchor='__kubectl_debug "========= starting completion logic =========="'
+  sed -i "s/^\( *\)$anchor\$/\1__kubectl_expand_alias\n&/" completion_kubectl
+  grep -q '^ *__kubectl_expand_alias$' completion_kubectl ||
+    log_red "kubectl completion changed, adapt kubectl_install: aliases like kgp won't complete correctly"
   $USE_SUDO mv -f completion_kubectl $COMPLETION_FOLDER/kubectl
 
-  echo "source $COMPLETION_FOLDER/kubectl"'
-alias k=kubectl
-alias kake="kustomize build --enable-helm . | kubectl apply -f -"
-complete -F __start_kubectl k
-complete -F __start_kubectl ka
-alias ka="kubectl apply"
-complete -F __start_kubectl kak
-alias kak="kubectl apply -k"
-complete -F __start_kubectl kaf
-alias kaf="kubectl apply -f"
-complete -F __start_kubectl krm
-alias krm="kubectl delete"
-complete -F __start_kubectl krma
-alias krma="kubectl delete --all"
-complete -F __start_kubectl kg
-alias kg="kubectl get"
-complete -F __start_kubectl kgp
-alias kgp="kubectl get pods"
-complete -F __start_kubectl krmk
-alias krmk="kubectl delete -k"
-complete -F __start_kubectl krmf
-alias krmf="kubectl delete -f"
-complete -F __start_kubectl kcns
-alias kcns="kubectl create ns"
-complete -F __start_kubectl kng
-alias kng="kubectl neat get"
-' >$HOME/.kubectl_aliases # somehow completion only works when it's sourced last
+  # somehow completion only works when it's sourced last, see finish
+  echo "source $COMPLETION_FOLDER/kubectl" >"$HOME/.kubectl_aliases"
+  echo 'alias kake="kustomize build --enable-helm . | kubectl apply -f -"' >>"$HOME/.kubectl_aliases"
+  kubectl_alias "kubectl" k
+  kubectl_alias "kubectl apply" ka
+  kubectl_alias "kubectl apply -k" kak
+  kubectl_alias "kubectl apply -f" kaf
+  kubectl_alias "kubectl delete" krm
+  kubectl_alias "kubectl delete --all" krma
+  kubectl_alias "kubectl delete -k" krmk
+  kubectl_alias "kubectl delete -f" krmf
+  kubectl_alias "kubectl get" kg
+  kubectl_alias "kubectl get pods" kgp
+  kubectl_alias "kubectl create ns" kcns
+  kubectl_alias "kubectl neat get" kng
 
   kubectl version --client
 }

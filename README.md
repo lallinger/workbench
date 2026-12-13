@@ -82,6 +82,10 @@ input * {
 }' >$HOME/.config/sway/config
 
   add_to_profile ssh 'alias server="ssh me@example.com"'
+
+  # kubectl alias with tab completion of the full command: "kgd <TAB>" completes like "kubectl get deployments <TAB>".
+  # Also replaces built-in aliases like kgp ("kubectl get pods"), when given the same name
+  kubectl_alias "kubectl get deployments" kgd
 }
 ```
 
