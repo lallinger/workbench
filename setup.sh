@@ -410,6 +410,10 @@ function krew_install() {
     rm -rf "$tmpdir"
   fi
 
+  # the plugins (ctx, ns, neat, netshoot, virt) get installed once by their components and never updated otherwise.
+  # Updates the index first. Not fatal: if it fails (network, plugin gone from its index), the installed versions stay
+  "$KREW_BIN" upgrade || log_red "krew upgrade failed, keeping the installed plugin versions"
+
   add_to_profile krew 'export PATH="$PATH:${KREW_ROOT:-$HOME/.krew}/bin"'
   # completion not yet working: https://github.com/kubernetes-sigs/krew/issues/812
   export PATH="$PATH:${KREW_ROOT:-$HOME/.krew}/bin"
