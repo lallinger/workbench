@@ -1015,8 +1015,9 @@ function neovim_install() {
   fi
 
   if [[ "$TERMUX" == "true" ]]; then
-    # proot needed for codecompanion
-    add_to_profile neovim "alias vim='proot -b $PREFIX/tmp:/tmp nvim'
+    # plenary.nvim's curl writes a temp file to $XDG_RUNTIME_DIR, without it to /tmp, which Android doesn't have. Set for
+    # nvim instead of running it in proot with a /tmp bound: that made every process nvim starts about 6 times slower.
+    add_to_profile neovim "alias vim='XDG_RUNTIME_DIR=\${XDG_RUNTIME_DIR:-\$TMPDIR} nvim'
 git config --global core.editor nvim
 export EDITOR=nvim
 export VISUAL=nvim"
