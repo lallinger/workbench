@@ -75,6 +75,16 @@ as_root() {
     "$@"
 }
 
+# Termux: linux builds look for DNS servers and CA certificates in /etc, which Android doesn't provide. Writes the
+# wrapper $BIN_PATH/<name>, which runs the binary $BIN_PATH/_<name> through proot with Termux' files bound there.
+# Arguments get passed on quoted: unquoted they were split at spaces (terraform -chdir="a b" failed).
+# usage: proot_wrapper terraform
+proot_wrapper() {
+  echo "#!$PREFIX/bin/bash
+exec $PROOT_DNS_CERTS $BIN_PATH/_$1 \"\$@\"" >"$BIN_PATH/$1"
+  chmod +x "$BIN_PATH/$1"
+}
+
 # Writes code into $_bashrc as a block between the lines "#<section>" and "#/<section>", replacing the block if it
 # already exists. Only lines consisting of exactly these markers count: matched as substrings, a comment like
 # "#gopls ..." started a second block of the go section, which then got deleted up to the end of the file.
@@ -172,16 +182,16 @@ function terraform_install() {
     tmpdir="$(mktemp -d)"
     $_WGET https://releases.hashicorp.com/terraform/$VERSION/terraform_${VERSION}_linux_${PKG_ARCH}.zip -O "$tmpdir/terraform.zip"
     unzip "$tmpdir/terraform.zip" -d "$tmpdir"
-    $USE_SUDO mv -f "$tmpdir/terraform" $BIN_PATH
-    rm -rf "$tmpdir"
     if [[ "$TERMUX" == "true" ]]; then
-      pushd $PREFIX/bin
-      mv terraform _terraform
-      echo "#!$PREFIX/bin/bash
-$PROOT_DNS_CERTS $PREFIX/bin/_terraform \$@" >terraform
-      chmod +x terraform
-      popd
+      mv -f "$tmpdir/terraform" $BIN_PATH/_terraform # started by the proot wrapper below
+    else
+      $USE_SUDO mv -f "$tmpdir/terraform" $BIN_PATH
     fi
+    rm -rf "$tmpdir"
+  fi
+  if [[ "$TERMUX" == "true" ]]; then
+    # on every run, so wrappers written by earlier versions of this script get replaced too
+    proot_wrapper terraform
   fi
 
   terraform -install-autocomplete || echo "probably already added terraform autoinstall"
@@ -1733,16 +1743,16 @@ function bitwarden_install() {
     tmpdir="$(mktemp -d)"
     $_WGET https://github.com/bitwarden/sdk-sm/releases/download/bws-v$VERSION/bws-$OS_ARCH-unknown-linux-$BWS_ARCH-$VERSION.zip -O "$tmpdir/bws.zip"
     unzip "$tmpdir/bws.zip" -d "$tmpdir"
-    $USE_SUDO mv -f "$tmpdir/bws" $BIN_PATH
-    rm -rf "$tmpdir"
     if [[ "$TERMUX" == "true" ]]; then
-      pushd $BIN_PATH
-      mv -f bws _bws
-      echo "#!$PREFIX/bin/bash
-$PROOT_DNS_CERTS $BIN_PATH/_bws \$@" >bws
-      chmod +x bws
-      popd
+      mv -f "$tmpdir/bws" $BIN_PATH/_bws # started by the proot wrapper below
+    else
+      $USE_SUDO mv -f "$tmpdir/bws" $BIN_PATH
     fi
+    rm -rf "$tmpdir"
+  fi
+  if [[ "$TERMUX" == "true" ]]; then
+    # on every run, so wrappers written by earlier versions of this script get replaced too
+    proot_wrapper bws
   fi
 
   bws completions bash >completion_bitwarden
