@@ -589,7 +589,9 @@ function go_install() {
   export GO_HOME=$HOME/go
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y golang
-    export GO_PATH=$PREFIX/local/go
+    # go itself is in $PREFIX/bin, only the go install targets in GO_HOME/bin need to go on PATH
+    add_to_profile go "export PATH=\"\$PATH:$GO_HOME/bin\""
+    export PATH="$PATH:$GO_HOME/bin"
   else
     export GO_PATH_BASE=/usr/local
     export GO_PATH=$GO_PATH_BASE/go
@@ -613,11 +615,11 @@ function go_install() {
       $USE_SUDO tar -C $GO_PATH_BASE -xzf "$tmpdir/go.tar.gz"
       rm -rf "$tmpdir"
     fi
-  fi
 
-  # GO_PATH/bin first, so this go wins over other ones on PATH (apt's golang); go install targets in GO_HOME/bin last
-  add_to_profile go "export PATH=\"$GO_PATH/bin:\$PATH:$GO_HOME/bin\""
-  export PATH="$GO_PATH/bin:$PATH:$GO_HOME/bin"
+    # GO_PATH/bin first, so this go wins over other ones on PATH (apt's golang); go install targets in GO_HOME/bin last
+    add_to_profile go "export PATH=\"$GO_PATH/bin:\$PATH:$GO_HOME/bin\""
+    export PATH="$GO_PATH/bin:$PATH:$GO_HOME/bin"
+  fi
   go version
 }
 
