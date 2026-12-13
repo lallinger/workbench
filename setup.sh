@@ -736,19 +736,19 @@ alias _cat='command cat'"
 function talosctl_install() {
   log_red "Installing talosctl"
 
-  if [[ "$TERMUX" == "true" ]]; then
-    MODIFIER="proot -b $PREFIX/tmp:/tmp"
-  else
-    MODIFIER="$USE_SUDO"
-  fi
-
   VERSION=$(gh_latest siderolabs/talos)
   if [[ "$(installed_version talosctl version --client)" == "$VERSION" ]]; then
     echo "talosctl $VERSION already installed, skipping download"
   else
+    # direct download instead of talos.dev/install: that one exits early whenever talosctl exists (so it never
+    # upgraded) and ignores TALOSCTL_VERSION. Checked against the release's checksums, as the installer did.
+    local asset=talosctl-linux-$PKG_ARCH
     tmpdir="$(mktemp -d)"
-    $_WGET https://talos.dev/install -O "$tmpdir/install"
-    export INSTALLPATH=$BIN_PATH TALOSCTL_VERSION=$VERSION && $MODIFIER bash "$tmpdir/install"
+    $_WGET "https://github.com/siderolabs/talos/releases/download/v$VERSION/$asset" -O "$tmpdir/$asset"
+    $_WGET "https://github.com/siderolabs/talos/releases/download/v$VERSION/sha256sum.txt" -O "$tmpdir/sha256sum.txt"
+    (cd "$tmpdir" && grep " $asset\$" sha256sum.txt | sha256sum -c -)
+    chmod +x "$tmpdir/$asset"
+    $USE_SUDO mv -f "$tmpdir/$asset" "$BIN_PATH/talosctl"
     rm -rf "$tmpdir"
   fi
 
