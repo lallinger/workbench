@@ -1143,13 +1143,24 @@ function codex_install() {
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y codex
   else
-    as_root npm i -g @openai/codex
+    # Standalone installer instead of npm: no node needed, puts the binary in ~/.local/bin and self-updates; must not
+    # run with sudo. Only downloads if a newer release exists. Non-interactive: it would ask on /dev/tty whether to
+    # uninstall an npm-installed codex and whether to start codex.
+    # Earlier versions of this script installed codex via npm: removed first, otherwise two codex binaries end up on
+    # PATH and the installer appends its own PATH block to .bashrc. It leaves .bashrc alone with ~/.local/bin on PATH,
+    # that goes into the profile section below instead.
+    if command -v npm >/dev/null && as_root npm ls -g @openai/codex >/dev/null 2>&1; then
+      as_root npm uninstall -g @openai/codex
+    fi
+    export PATH="$PATH:$HOME/.local/bin"
+    $_CURL -fL https://chatgpt.com/codex/install.sh | CODEX_INSTALL_DIR="$HOME/.local/bin" CODEX_NON_INTERACTIVE=1 sh
   fi
 
   codex completion bash >completion_codex
   $USE_SUDO mv -f completion_codex $COMPLETION_FOLDER/codex
-  add_to_profile codex "source $COMPLETION_FOLDER/codex
-alias co=codex"
+  add_to_profile codex "source $COMPLETION_FOLDER/codex"'
+export PATH="$PATH:$HOME/.local/bin"
+alias co=codex'
   codex --version
 }
 
