@@ -12,7 +12,7 @@ running `./setup.sh` again will check currently installed versions and updates i
 
 ## Customization
 
-Creating `$HOME/.workbench` allows you to add Device specific setup steps and to choose which components get installed. This file gets sourced in the main script, so you can use all functionality from the main script
+Creating `$HOME/.workbench` allows you to add Device specific setup steps and to choose which components get installed. This file gets sourced in the main script, so you can use all functionality from the main script. Like in the main script, a failing command in it or in `custom_install` stops the run.
 
 Example:
 
@@ -72,6 +72,7 @@ INSTALL_ONLY=(
 
 function custom_install() {
   as_root apt-get install -y sway foot
+  mkdir -p $HOME/.config/sway
   echo 'default_border pixel 0
 for_window [app_id="foot"] floating disable
 exec bash -c "foot tmux || pkill sway && pkill sway"

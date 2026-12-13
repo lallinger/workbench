@@ -148,8 +148,6 @@ function prepare() {
   as_root apt-get update
   as_root apt-get install -y curl wget git bash-completion jq
   as_root apt-get upgrade -y --with-new-pkgs # what "apt upgrade" does: may install new dependencies
-
-  source $HOME/.workbench || echo "no customization found"
 }
 
 function terraform_install() {
@@ -2144,7 +2142,13 @@ sshd' >boot/start.sh
 }
 
 function finish() {
-  custom_install || echo "no customization active" # function found in $HOME/.workbench
+  # custom_install from $HOME/.workbench. Called on its own, not as "custom_install || ...": that disables set -e
+  # inside it, so its errors went unnoticed
+  if declare -F custom_install >/dev/null; then
+    custom_install
+  else
+    echo "no customization active"
+  fi
   # written by kubectl_install: missing if kubectl got deselected and was never installed before
   if [[ -f $HOME/.kubectl_aliases ]]; then
     add_to_profile kubectl "source $HOME/.kubectl_aliases" # somehow completion only works when it's sourced last. kubectl section gets added in miscelanious_install
@@ -2219,7 +2223,6 @@ install_component() {
 }
 
 install_tools() {
-  prepare
   check_component_selection
   install_component miscelanious_install
   install_component go_install
@@ -2258,6 +2261,17 @@ install_tools() {
   finish
   cleanup_caches
 }
+
+prepare
+
+# Sourced here at top level: inside a function, a "declare" in it would create variables local to that function
+# (declare -a INSTALL_ONLY=(...) silently installed everything). And not as "source ... || echo ...": that disables
+# set -e for the whole file, so failing commands in it went unnoticed.
+if [[ -f $HOME/.workbench ]]; then
+  source "$HOME/.workbench"
+else
+  echo "no customization found"
+fi
 
 install_tools
 
