@@ -12,7 +12,7 @@ running `./setup.sh` again will check currently installed versions and updates i
 
 ## Customization
 
-Creating `$HOME/.workbench` allows you to add Device specific setup steps. This file gets sourced in the main script, so you can use all functionality from the main script
+Creating `$HOME/.workbench` allows you to add Device specific setup steps and to choose which components get installed. This file gets sourced in the main script, so you can use all functionality from the main script
 
 Example:
 
@@ -26,6 +26,48 @@ export NEOVIM_SOURCE_GIT="https://github.com/your/neovim"
 
 # Add this if you your neovim config should never be changed by the script. If you aren't using Termux you are not missing out, as there just get some fixes applied for the Android environment
 #export NEOVIM_NO_TOUCHY=true
+
+# Choose the components to install, all of them by default. Uncomment entries in at most one of the two lists below,
+# setup.sh aborts if both have entries. Component names are the setup.sh install functions without "_install".
+#   kubectx, kubectl_neat, netshoot and virtctl need krew; kubectx, kubecolor and virtctl need kubectl
+#   kubecolor needs go, on Termux so do kustomize, ccat, operator_sdk, vault and neovim (built from source there)
+
+#INSTALL_NOT=(
+INSTALL_ONLY=(
+  # miscelanious
+  # go
+  # neovim
+  # linux_desktop
+  # bitwarden
+  # terraform
+  # yq
+  # kustomize
+  # helm
+  # kubectl
+  # oc
+  # krew
+  # kubectx
+  # netshoot
+  # k9s
+  # kubecolor
+  # docker
+  # kubectl_neat
+  # istioctl
+  # kyverno
+  # ccat
+  # talosctl
+  # python
+  # speedtest
+  # operator_sdk
+  # argocd
+  # virtctl
+  # chatgpt
+  # antigravity
+  # codex
+  # opencode
+  # claude
+  # vault
+)
 
 function custom_install() {
   $USE_SUDO apt install -y sway foot

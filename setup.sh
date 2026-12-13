@@ -2122,8 +2122,11 @@ sshd' >boot/start.sh
 }
 
 function finish() {
-  custom_install || echo "no customization active"       # function found in $HOME/.workbench
-  add_to_profile kubectl "source $HOME/.kubectl_aliases" # somehow completion only works when it's sourced last. kubectl section gets added in miscelanious_install
+  custom_install || echo "no customization active" # function found in $HOME/.workbench
+  # written by kubectl_install: missing if kubectl got deselected and was never installed before
+  if [[ -f $HOME/.kubectl_aliases ]]; then
+    add_to_profile kubectl "source $HOME/.kubectl_aliases" # somehow completion only works when it's sourced last. kubectl section gets added in miscelanious_install
+  fi
 }
 
 # Drops package/build caches and download leftovers. Meant for the Docker image (enabled there via
@@ -2146,42 +2149,90 @@ function cleanup_caches() {
   $USE_SUDO rm -rf /var/lib/apt/lists/* "$HOME/.cache" "$HOME/.npm" /usr/local/n/versions /tmp/* /tmp/.[!.]*
 }
 
+# Component selection, set in $HOME/.workbench: INSTALL_ONLY=(...) installs just the listed components,
+# INSTALL_NOT=(...) all but those. Both empty/unset: everything gets installed.
+# A component is named after its install function without "_install" (kubectl_neat_install -> kubectl_neat),
+# so a new install function only has to be called via install_component to be selectable.
+
+# usage: in_list go "${INSTALL_ONLY[@]}"
+in_list() {
+  local needle=$1 item
+  shift
+  for item in "$@"; do
+    if [[ "$item" == "$needle" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Runs after $HOME/.workbench got sourced and before anything gets installed. Unknown names abort instead of being
+# ignored: a typo in INSTALL_NOT would otherwise install exactly what was meant to be skipped.
+check_component_selection() {
+  if ((${#INSTALL_ONLY[@]} && ${#INSTALL_NOT[@]})); then
+    log_red "INSTALL_ONLY and INSTALL_NOT are both set in $HOME/.workbench, use only one of them" >&2
+    exit 1
+  fi
+
+  local component
+  for component in "${INSTALL_ONLY[@]}" "${INSTALL_NOT[@]}"; do
+    if ! declare -F "${component}_install" >/dev/null; then
+      log_red "unknown component '$component' in INSTALL_ONLY/INSTALL_NOT: setup.sh has no function ${component}_install" >&2
+      exit 1
+    fi
+  done
+}
+
+# Runs the given install function unless INSTALL_ONLY/INSTALL_NOT deselect its component.
+# usage: install_component go_install
+install_component() {
+  local component=${1%_install}
+  if ((${#INSTALL_ONLY[@]})) && ! in_list "$component" "${INSTALL_ONLY[@]}"; then
+    echo "Skipping $component, not in INSTALL_ONLY"
+  elif in_list "$component" "${INSTALL_NOT[@]}"; then
+    echo "Skipping $component, in INSTALL_NOT"
+  else
+    "$1"
+  fi
+}
+
 install_tools() {
   prepare
-  miscelanious_install
-  go_install
-  neovim_install
-  linux_desktop_install
-  bitwarden_install
-  terraform_install
-  yq_install
-  kustomize_install
-  helm_install
-  kubectl_install
-  oc_install
-  krew_install
-  kubectx_install
-  netshoot_install
-  k9s_install
-  kubecolor_install
-  docker_install
-  kubectl_neat_install
-  istioctl_install
-  kyverno_install
-  #mc_install  fuck minio... replace with silo
-  ccat_install
-  talosctl_install
-  python_install
-  speedtest_install
-  operator_sdk_install
-  argocd_install
-  virtctl_install
-  chatgpt_install
-  antigravity_install
-  codex_install
-  opencode_install
-  claude_install
-  vault_install
+  check_component_selection
+  install_component miscelanious_install
+  install_component go_install
+  install_component neovim_install
+  install_component linux_desktop_install
+  install_component bitwarden_install
+  install_component terraform_install
+  install_component yq_install
+  install_component kustomize_install
+  install_component helm_install
+  install_component kubectl_install
+  install_component oc_install
+  install_component krew_install
+  install_component kubectx_install
+  install_component netshoot_install
+  install_component k9s_install
+  install_component kubecolor_install
+  install_component docker_install
+  install_component kubectl_neat_install
+  install_component istioctl_install
+  install_component kyverno_install
+  #install_component mc_install  fuck minio... replace with silo
+  install_component ccat_install
+  install_component talosctl_install
+  install_component python_install
+  install_component speedtest_install
+  install_component operator_sdk_install
+  install_component argocd_install
+  install_component virtctl_install
+  install_component chatgpt_install
+  install_component antigravity_install
+  install_component codex_install
+  install_component opencode_install
+  install_component claude_install
+  install_component vault_install
   finish
   cleanup_caches
 }
