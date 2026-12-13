@@ -98,6 +98,8 @@ pushd workbench
 ./setup.sh
 ```
 
+There is no claude build for Android: on Termux setup.sh installs it with [claude-code-android](https://github.com/ferrumclaudepilgrim/claude-code-android), which runs the official linux-arm64 build through glibc-runner. Its launcher checks for a new claude release once a day; every run of setup.sh also refreshes the launcher itself. oc and krew have no Android build and get skipped.
+
 ## Docker
 
 If you prefer working in a docker environment you can use the pre-built image containing everything:

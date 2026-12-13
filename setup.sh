@@ -1682,22 +1682,51 @@ alias oco=opencode'
 function claude_install() {
   log_red "Installing claude"
 
-  if [[ "$TERMUX" == "true" ]]; then
-    log_red "skipping, no claude build for android"
-    return
-  fi
-
+  local profile='export PATH="$PATH:$HOME/.local/bin"
+alias cl=claude'
   # native installer puts the binary in ~/.local/bin and auto-updates; must not run with sudo
   export PATH="$PATH:$HOME/.local/bin"
-  VERSION=$($_CURL -f https://downloads.claude.ai/claude-code-releases/latest)
-  if [[ "$(installed_version claude --version)" == "$VERSION" ]]; then
-    echo "claude $VERSION already installed, skipping download"
+
+  if [[ "$TERMUX" == "true" ]]; then
+    if [[ "$OS_ARCH" != "aarch64" ]]; then
+      # its installer fails on anything else
+      log_red "skipping, claude-code-android only supports aarch64"
+      return
+    fi
+    # No claude build for Android: claude-code-android runs the official linux-arm64 build through glibc-runner, started
+    # by its launcher $PREFIX/bin/claude (~/.local/bin/claude links to it). The launcher looks for a new claude release
+    # once a day. Rerunning the installer is safe: on an existing install it refreshes the launcher, then checks for a
+    # new release right away.
+    # The installer appends a PATH line for ~/.local/bin to .bashrc unless .bashrc already contains its marker
+    # comment: written first, the line stays inside this section.
+    add_to_profile claude "# claude-code-android: native-install launcher discovery
+$profile"
+    tmpdir="$(mktemp -d)"
+    $_CURL -fL https://raw.githubusercontent.com/ferrumclaudepilgrim/claude-code-android/main/install.sh -o "$tmpdir/install.sh"
+    # A new install asks two questions. Run from a file, it reads the answers from stdin: developer tools (git, gh,
+    # make, clang, python, ...) yes, Termux:API commands no (termux_install installs termux-api).
+    # The CLAUDECODE variables are removed: inside a claude session it would first ask whether to continue anyway,
+    # as Android may kill a heavy install under memory pressure. The builds in setup.sh are far heavier than that.
+    printf 'y\nn\n' | env -u CLAUDECODE -u CLAUDE_CODE_EXECPATH bash "$tmpdir/install.sh"
+    rm -rf "$tmpdir"
+    # It backs up settings.json on every run before merging autoUpdates=false and LD_PRELOAD into it. Drop backups
+    # identical to the result: the merge changed nothing for them.
+    local backup
+    for backup in "$HOME"/.claude/settings.json.bak-*; do
+      if [[ -f "$backup" ]] && cmp -s "$backup" "$HOME/.claude/settings.json"; then
+        rm -f "$backup"
+      fi
+    done
   else
-    $_CURL -fL https://claude.ai/install.sh | bash
+    VERSION=$($_CURL -f https://downloads.claude.ai/claude-code-releases/latest)
+    if [[ "$(installed_version claude --version)" == "$VERSION" ]]; then
+      echo "claude $VERSION already installed, skipping download"
+    else
+      $_CURL -fL https://claude.ai/install.sh | bash
+    fi
+    add_to_profile claude "$profile"
   fi
 
-  add_to_profile claude 'export PATH="$PATH:$HOME/.local/bin"
-alias cl=claude'
   claude --version
 }
 
