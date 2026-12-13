@@ -1101,7 +1101,8 @@ export VISUAL=nvim"
   },
 }' >$HOME/.config/nvim/lua/plugins/mason.lua
 
-    echo 'vim.opt.smoothscroll = false' >$HOME/.config/nvim/lua/config/options.lua
+    # appended: a config from NEOVIM_SOURCE_GIT may set its own options there
+    echo 'vim.opt.smoothscroll = false' >>$HOME/.config/nvim/lua/config/options.lua
   fi
 
   as_root gem install --no-document neovim
