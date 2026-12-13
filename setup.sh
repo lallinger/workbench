@@ -931,11 +931,6 @@ function neovim_install() {
     $USE_SUDO rm -rf "$tmpdir"
   fi
 
-  rm -rf $HOME/.config/nvim
-
-  NEOVIM_SOURCE_GIT=${NEOVIM_SOURCE_GIT:-"https://github.com/lallinger/neovim.git"}
-  git clone $NEOVIM_SOURCE_GIT $HOME/.config/nvim
-
   if [[ "$TERMUX" == "true" ]]; then
     # proot needed for codecompanion
     add_to_profile neovim "alias vim='proot -b $PREFIX/tmp:/tmp nvim'
@@ -949,9 +944,21 @@ export EDITOR=nvim
 export VISUAL=nvim"
   fi
 
+  NEOVIM_SOURCE_GIT=${NEOVIM_SOURCE_GIT:-"https://github.com/lallinger/neovim.git"}
+
+  # NEOVIM_NO_TOUCHY: an existing $HOME/.config/nvim is left completely alone, no re-clone and no patches.
+  # Only cloned if missing (fresh machine), as is.
   if [[ "${NEOVIM_NO_TOUCHY}" == "true" ]]; then
+    if [[ -e "$HOME/.config/nvim" || -L "$HOME/.config/nvim" ]]; then
+      echo "NEOVIM_NO_TOUCHY set, leaving $HOME/.config/nvim untouched"
+    else
+      git clone "$NEOVIM_SOURCE_GIT" "$HOME/.config/nvim"
+    fi
     return 0
   fi
+
+  rm -rf "$HOME/.config/nvim"
+  git clone "$NEOVIM_SOURCE_GIT" "$HOME/.config/nvim"
 
   if [[ "$TERMUX" == "true" ]]; then
     echo 'return {

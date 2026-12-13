@@ -24,7 +24,7 @@ Example:
 # I highly recommend tracking your neovim customizations in your own git repo, as the setup.sh script will reset $HOME/.config/nvim everytime it is run!
 export NEOVIM_SOURCE_GIT="https://github.com/your/neovim"
 
-# Add this if you your neovim config should never be changed by the script. If you aren't using Termux you are not missing out, as there just get some fixes applied for the Android environment
+# Add this if your neovim config should never be changed by the script: it then only gets cloned once, when $HOME/.config/nvim doesn't exist yet. If you aren't using Termux you are not missing out, as there just get some fixes applied for the Android environment
 #export NEOVIM_NO_TOUCHY=true
 
 # Choose the components to install, all of them by default. Uncomment entries in at most one of the two lists below,
