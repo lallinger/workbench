@@ -1114,36 +1114,31 @@ export OPENAI_API_KEY=\$(bws secret list | yq e '.[] | select(.key == \"openai-a
   chatgpt --version
 }
 
-function gemini_install() {
-  log_red "Installing gemini"
+function antigravity_install() {
+  log_red "Installing antigravity"
 
-  if [[ "$TERMUX" == "true" ]]; then
-    mkdir -p $HOME/.gyp && echo "{'variables':{'android_ndk_path':''}}" >$HOME/.gyp/include.gypi
+  # native installer puts the binary in ~/.local/bin and self-updates; must not run with sudo.
+  # It picks the matching build itself (glibc/musl, and the Bionic one on termux).
+  export PATH="$PATH:$HOME/.local/bin"
+  if command -v agy >/dev/null; then
+    # the installer exits early once agy exists, updates go through agy itself
+    agy update || log_red "agy update failed, keeping the installed version"
+  else
+    $_CURL -fL https://antigravity.google/cli/install.sh | bash
   fi
 
-  add_to_profile gemini 'alias g=gemini
-  alias gi="gemini -i"'"
-export GEMINI_API_KEY=\$(bws secret list | yq e '.[] | select(.key == \"gemini-api-key\") | .value')"
+  # GEMINI_API_KEY only gets used by agy with "modelProvider": "gemini" in settings.json, by default it signs in with a Google account
+  add_to_profile antigravity 'export PATH="$PATH:$HOME/.local/bin"'
 
-  $USE_SUDO npm config set allow-scripts=@github/keytar,node-pty --location=user
-  $USE_SUDO npm install -g @google/gemini-cli
+  # merge instead of overwrite: agy keeps its own state (chosen model, trusted workspaces) in this file.
+  # Telemetry has no settings.json key, it's stored with the account -> disable via /config
+  local settings=$HOME/.gemini/antigravity-cli/settings.json
+  mkdir -p "$(dirname "$settings")"
+  [[ -s "$settings" ]] || echo '{}' >"$settings"
+  jq '. + {"editorMode": "vim"}' "$settings" >"$settings.tmp"
+  mv -f "$settings.tmp" "$settings"
 
-  mkdir -p $HOME/.gemini
-  echo '{
-  "general": {
-    "vimMode": true,
-    "preferredEditor": "vim",
-    "previewFeatures": true,
-    "sessionRetention": {
-      "enabled": true,
-      "maxAge": "30d"
-    }
-  },
-  "privacy": {
-    "usageStatisticsEnabled": false
-  }
-}' >$HOME/.gemini/settings.json
-  gemini --version
+  agy --version
 }
 
 function codex_install() {
@@ -1165,20 +1160,29 @@ alias co=codex"
 function opencode_install() {
   log_red "Installing opencode"
 
-  $USE_SUDO npm config set allow-scripts=@opencode/cli --location=user
-  $USE_SUDO npm i -g @opencode/cli
+  # native installer puts the binary in ~/.opencode/bin; must not run with sudo.
+  # --no-modify-path: PATH goes into the profile section below instead of an unmanaged .bashrc line
+  export PATH="$HOME/.opencode/bin:$PATH"
+  if [[ -x $HOME/.opencode/bin/opencode ]]; then
+    # the installer downloads on every run, upgrade skips by itself if already on the latest version
+    opencode upgrade --method curl || log_red "opencode upgrade failed, keeping the installed version"
+  else
+    $_CURL -fL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+  fi
 
   if [[ ! -f $HOME/.config/opencode/opencode.json ]]; then
     mkdir -p $HOME/.config/opencode
     echo '{
   "$schema": "https://opencode.ai/config.json",
   "permission": {
+    "webfetch": "allow",
     "*": "ask"
   }
 }' >$HOME/.config/opencode/opencode.json
   fi
 
-  add_to_profile opencode 'alias oco=opencode'
+  add_to_profile opencode 'export PATH="$HOME/.opencode/bin:$PATH"
+alias oco=opencode'
   opencode --version
 }
 
@@ -1668,17 +1672,6 @@ function cleanup_caches() {
     go clean -cache -modcache # module cache files are read-only, a plain rm -rf fails on them
   fi
 
-  # npm installs every linux build of opencode (glibc/musl, with/without AVX2, ~260 MB each); its postinstall
-  # hard-links the matching one to bin/opencode.exe, so the platform packages can go.
-  if command -v npm >/dev/null; then
-    local opencode_pkg
-    opencode_pkg="$(npm root -g)/@opencode/cli"
-    if [[ -f "$opencode_pkg/bin/opencode.exe" && ! -L "$opencode_pkg/bin/opencode.exe" ]]; then
-      du -shc "$opencode_pkg"/node_modules/@opencode/cli-* 2>/dev/null | tail -n1 || true
-      $USE_SUDO rm -rf "$opencode_pkg"/node_modules/@opencode/cli-*
-      opencode --version
-    fi
-  fi
   $USE_SUDO apt-get clean
   $USE_SUDO rm -rf /var/lib/apt/lists/* "$HOME/.cache" "$HOME/.npm" /usr/local/n/versions /tmp/* /tmp/.[!.]*
 }
@@ -1714,7 +1707,7 @@ install_tools() {
   argocd_install
   virtctl_install
   chatgpt_install
-  gemini_install
+  antigravity_install
   codex_install
   opencode_install
   claude_install
