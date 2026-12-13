@@ -239,10 +239,13 @@ function helm_install() {
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y helm
   else
-    $_WGET https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3
-    $USE_SUDO chmod +x get-helm-3
-    $USE_SUDO bash -c "./get-helm-3"
-    $USE_SUDO rm get-helm-3
+    # Helm 4: Helm 3 only gets security fixes, until Feb 2027. The installer skips the download if the latest version
+    # is installed already and verifies the checksum. Runs as root: it reads USE_SUDO itself and only uses sudo for
+    # "true", with our exported USE_SUDO=sudo it would try to copy into /usr/local/bin as the normal user.
+    tmpdir="$(mktemp -d)"
+    $_WGET https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 -O "$tmpdir/get-helm-4"
+    $USE_SUDO bash "$tmpdir/get-helm-4"
+    rm -rf "$tmpdir"
   fi
 
   helm completion bash >completion_helm
