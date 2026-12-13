@@ -674,11 +674,7 @@ function silo_install() {
     rm -rf "$tmpdir"
   fi
 
-  # the mc alias replaces Midnight Commander; its auto-installed mc-data (Debian/Ubuntu) is left to apt autoremove
-  if dpkg -s mc >/dev/null 2>&1; then
-    $USE_SUDO apt purge -y mc
-  fi
-
+  # Midnight Commander can stay installed: in interactive shells the mc alias below takes precedence over /usr/bin/mc
   # instead of mcli --autocompletion: that appends to the passwd user's .bashrc (ignores $HOME), outside of any section.
   # Completion works for the alias too: mcli treats calls for "mc" as completion requests, whatever its own name
   add_to_profile silo "complete -C $BIN_PATH/mcli mcli
