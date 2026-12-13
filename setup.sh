@@ -1094,46 +1094,6 @@ vim.opt.clipboard = "unnamedplus"'
 
 }
 
-function chatgpt_install() {
-  log_red "Installing chatgpt"
-
-  VERSION=$(gh_latest kardolus/chatgpt-cli)
-  if [[ "$(installed_version chatgpt --version)" == "$VERSION" ]]; then
-    echo "chatgpt $VERSION already installed, skipping download"
-  else
-    tmpdir="$(mktemp -d)"
-    $_WGET https://github.com/kardolus/chatgpt-cli/releases/latest/download/chatgpt-linux-$PKG_ARCH -O "$tmpdir/chatgpt"
-    chmod +x "$tmpdir/chatgpt"
-    $USE_SUDO mv "$tmpdir/chatgpt" $BIN_PATH
-    rm -rf "$tmpdir"
-  fi
-  mkdir -p $HOME/.chatgpt-cli
-
-  chatgpt completion bash >completion_chatgpt
-  $USE_SUDO mv -f completion_chatgpt $COMPLETION_FOLDER/chatgpt
-
-  if [[ "$TERMUX" == "true" ]]; then
-    add_to_profile chatgpt "source $COMPLETION_FOLDER/chatgpt
-alias c=\"$PROOT_DNS_CERTS chatgpt\"
-complete -C $BIN_PATH/chatgpt c
-export OPENAI_MODEL=gpt-5-mini
-export OPENAI_TRACK_TOKEN_USAGE=true
-export OPENAI_ROLE='You are a seasoned tech veteran and cut right to the chase, no uneccessary output, minimalistic examples'
-export OPENAI_API_KEY=\$(bws secret list | yq e '.[] | select(.key == \"openai-api-key\") | .value')"
-  else
-    add_to_profile chatgpt "source $COMPLETION_FOLDER/chatgpt
-alias c=chatgpt
-complete -C $BIN_PATH/chatgpt c
-export OPENAI_MODEL=gpt-5-mini
-export OPENAI_TRACK_TOKEN_USAGE=true
-export OPENAI_ROLE='You are a seasoned tech veteran and cut right to the chase, no uneccessary output, minimalistic examples'
-export OPENAI_API_KEY=\$(bws secret list | yq e '.[] | select(.key == \"openai-api-key\") | .value')"
-
-  fi
-
-  chatgpt --version
-}
-
 function antigravity_install() {
   log_red "Installing antigravity"
 
@@ -2252,7 +2212,6 @@ install_tools() {
   install_component operator_sdk_install
   install_component argocd_install
   install_component virtctl_install
-  install_component chatgpt_install
   install_component antigravity_install
   install_component codex_install
   install_component opencode_install

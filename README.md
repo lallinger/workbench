@@ -62,7 +62,6 @@ INSTALL_ONLY=(
   # operator_sdk
   # argocd
   # virtctl
-  # chatgpt
   # antigravity
   # codex
   # opencode
