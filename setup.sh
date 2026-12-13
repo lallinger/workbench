@@ -1183,14 +1183,51 @@ alias co=codex'
 function opencode_install() {
   log_red "Installing opencode"
 
-  # native installer puts the binary in ~/.opencode/bin; must not run with sudo.
-  # --no-modify-path: PATH goes into the profile section below instead of an unmanaged .bashrc line
-  export PATH="$HOME/.opencode/bin:$PATH"
-  if [[ -x $HOME/.opencode/bin/opencode ]]; then
-    # the installer downloads on every run, upgrade skips by itself if already on the latest version
-    opencode upgrade --method curl || log_red "opencode upgrade failed, keeping the installed version"
+  if [[ "$TERMUX" == "true" ]]; then
+    # No opencode build for Android, the official installer downloads the glibc linux one: Android can't run that.
+    # opencode-bionic (https://github.com/bd-loser/opencode-bionic) builds every upstream release natively for Termux,
+    # into a signed apt repository. From then on the apt-get update and upgrade in prepare keep it updated.
+    if [[ "$OS_ARCH" != "aarch64" ]]; then
+      log_red "skipping, opencode-bionic only builds aarch64"
+      return
+    fi
+    local repo=https://bd-loser.github.io/opencode-bionic keyring=$PREFIX/etc/apt/keyrings/opencode-bionic.gpg
+    local list=$PREFIX/etc/apt/sources.list.d/opencode-bionic.list
+    # The key is only fetched on the first run, a later run can't swap it unnoticed. signed-by: it only counts for this
+    # repository, not for all of them like a key in trusted.gpg.d
+    if [[ ! -f "$keyring" ]]; then
+      mkdir -p $PREFIX/etc/apt/keyrings
+      $_CURL -fL "$repo/opencode-bionic.gpg" -o "$keyring.part"
+      mv "$keyring.part" "$keyring"
+    fi
+    # a third party repository: nothing but opencode may come from it, so it can't replace any other package
+    echo 'Package: *
+Pin: origin bd-loser.github.io
+Pin-Priority: -1
+
+Package: opencode
+Pin: origin bd-loser.github.io
+Pin-Priority: 500' >$PREFIX/etc/apt/preferences.d/opencode-bionic
+    local source="deb [arch=aarch64 signed-by=$keyring] $repo stable main"
+    if [[ ! -f "$list" || "$(<"$list")" != "$source" ]]; then
+      echo "$source" >"$list"
+      apt-get update
+    fi
+    apt install -y opencode
+    # earlier versions of this script ran the official installer here too: its glibc build can't run, and its bin dir
+    # came first on PATH
+    rm -rf "$HOME/.opencode/bin"
+    rmdir "$HOME/.opencode" 2>/dev/null || true
   else
-    $_CURL -fL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+    # native installer puts the binary in ~/.opencode/bin; must not run with sudo.
+    # --no-modify-path: PATH goes into the profile section below instead of an unmanaged .bashrc line
+    export PATH="$HOME/.opencode/bin:$PATH"
+    if [[ -x $HOME/.opencode/bin/opencode ]]; then
+      # the installer downloads on every run, upgrade skips by itself if already on the latest version
+      opencode upgrade --method curl || log_red "opencode upgrade failed, keeping the installed version"
+    else
+      $_CURL -fL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+    fi
   fi
 
   # V2 permission rules, the last matching rule wins: everything asks, read-only tools and shell commands are allowed.
@@ -1674,8 +1711,12 @@ function opencode_install() {
 }' >$HOME/.config/opencode/opencode.json
   fi
 
-  add_to_profile opencode 'export PATH="$HOME/.opencode/bin:$PATH"
+  if [[ "$TERMUX" == "true" ]]; then
+    add_to_profile opencode 'alias oco=opencode'
+  else
+    add_to_profile opencode 'export PATH="$HOME/.opencode/bin:$PATH"
 alias oco=opencode'
+  fi
   opencode --version
 }
 
