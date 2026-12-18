@@ -174,7 +174,7 @@ function prepare() {
 
   as_root apt-get update
   as_root apt-get install -y curl wget git bash-completion jq unzip # unzip: terraform, vault and bitwarden ship as zip
-  as_root apt-get upgrade -y --with-new-pkgs # what "apt upgrade" does: may install new dependencies
+  as_root apt-get upgrade -y --with-new-pkgs                        # what "apt upgrade" does: may install new dependencies
 
   # The completions of the components (kubectl, helm, docker, ...) call functions of bash-completion
   # (_init_completion, _get_comp_words_by_ref, ...), without it every <TAB> on them fails with "command not found".
@@ -2083,7 +2083,7 @@ application/gzip=thunar.desktop;' >$HOME/.config/mimeapps.list
 
 function miscelanious_install() {
   log_red "Installing miscelanious"
-  as_root apt-get install -y duf gdu dos2unix rclone zoxide htop net-tools tree lsd tmux fastfetch parallel
+  as_root apt-get install -y duf gdu dos2unix rclone zoxide htop net-tools tree lsd tmux fastfetch parallel shellcheck
 
   FONT_FOLDER=$HOME/.local/share/fonts
   FONT_NAME="JetBrainsMonoNerdFont-Regular.ttf"
