@@ -6,3 +6,4 @@ push.sh
 !./Dockerfile
 !./README.md
 !./setup.sh
+!setup-rpm.sh

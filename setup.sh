@@ -247,6 +247,24 @@ export TF_VAR_portainer_endpoint=\$TF_VAR_portainer_endpoint" # -> set via .secu
   fi
 
   terraform --version
+
+  log_red "Installing tflint"
+
+  VERSION=$(gh_latest terraform-linters/tflint)
+  if [[ "$(installed_version tflint --version)" == "$VERSION" ]]; then
+    echo "tflint $VERSION already installed, skipping download"
+  else
+    local release="https://github.com/terraform-linters/tflint/releases/download/v$VERSION"
+    local asset="tflint_linux_${PKG_ARCH}.zip"
+    tmpdir="$(mktemp -d)"
+    $_WGET "$release/$asset" -O "$tmpdir/$asset"
+    $_WGET "$release/checksums.txt" -O "$tmpdir/checksums.txt"
+    (cd "$tmpdir" && sha256sum -c --ignore-missing checksums.txt)
+    unzip "$tmpdir/$asset" tflint -d "$tmpdir"
+    install_linux_bin "$tmpdir/tflint" tflint
+    rm -rf "$tmpdir"
+  fi
+  tflint --version
 }
 
 function kustomize_install() {
