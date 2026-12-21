@@ -276,7 +276,8 @@ detect_platform() {
 }
 
 # Check the booted RPM database, including virtual provides (e.g. python3-pip).
-# --continue preserves updates already staged for the next boot by MicroOS.
+# A single snapshot keeps the whole selection together. --continue also
+# preserves any updates already staged for the next boot by MicroOS.
 stage_packages() {
   local package
   local -a missing=()
@@ -286,15 +287,19 @@ stage_packages() {
     fi
   done
   if ((${#missing[@]})); then
+    # The single-RPM backend can run kubernetes*-client-common's %post before
+    # kubectl exists. The classic backend installs the client first.
+    local -a install=(ZYPP_SINGLE_RPMTRANS=0 transactional-update --continue --non-interactive
+      pkg install --no-recommends --download in-advance "${missing[@]}")
     if [[ -n $USE_SUDO ]] && ! command -v sudo >/dev/null; then
       echo "Missing sudo. Stage the RPMs as root, then rerun as your normal user:" >&2
-      printf 'transactional-update --continue --non-interactive pkg install --no-recommends' >&2
-      printf ' %q' "${missing[@]}" >&2
+      printf 'env' >&2
+      printf ' %q' "${install[@]}" >&2
       printf '\n' >&2
       exit 1
     fi
     printf 'Staging RPMs: %s\n' "${missing[*]}"
-    as_root transactional-update --continue --non-interactive pkg install --no-recommends "${missing[@]}"
+    as_root "${install[@]}"
     log_red "Reboot into the new snapshot, then rerun ./setup.sh to finish setup."
     exit 0
   fi
@@ -2579,7 +2584,8 @@ init_config() (
 install_tools() {
   local installer checking_dependencies=false
   local -a installers=()
-  local -a packages=(curl wget git-core openssh-clients bash-completion jq unzip tar gzip ca-certificates-mozilla gawk findutils)
+  # MicroOS's busybox-gzip provides the executable tar needs but conflicts with the gzip RPM.
+  local -a packages=(curl wget git-core openssh-clients bash-completion jq unzip tar /usr/bin/gzip ca-certificates-mozilla gawk findutils)
   check_component_selection
   for_each_component install_component
   check_dependencies
