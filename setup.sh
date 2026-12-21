@@ -696,6 +696,8 @@ alias rit=run-it
 alias dbt="docker build . -t"'"
 source $COMPLETION_FOLDER/docker
 complete -F __start_docker docker"
+  as_root systemctl enable --now docker
+  docker run --rm hello-world
   docker --version
 }
 
