@@ -1,10 +1,10 @@
 # Workbench
 
-Various tools and config optimizations useful for everyday use and cloud development specifically. Currently supports Debian based distros (including wsl) and Termux.
+Various tools and config optimizations useful for everyday use and cloud development specifically. Supports Debian-based distributions (including WSL), Termux and openSUSE MicroOS.
 
 ## Installation
 
-Run `./setup.sh`
+Run `./setup.sh` as the user whose shell you want to configure. The script detects the platform automatically.
 
 ## Update
 
@@ -29,15 +29,16 @@ export NEOVIM_SOURCE_GIT="https://github.com/your/neovim"
 
 # Choose the components to install, all of them by default. Uncomment entries in at most one of the two lists below,
 # setup.sh aborts if both have entries. Component names are the setup.sh install functions without "_install".
-#   kubectx, kubectl_neat, netshoot and virtctl need krew; kubectx, kubecolor and virtctl need kubectl
-#   kubecolor needs go except on Termux, where kustomize, ccat, operator_sdk and neovim need it (built from source there)
+#   On Debian, kubectx, kubectl_neat, netshoot and virtctl need krew; kubecolor needs go.
+#   On Termux, kustomize, ccat, operator_sdk and neovim need go (built from source there).
+#   kubectx, kubecolor and virtctl need kubectl.
 
 #INSTALL_NOT=(
 INSTALL_ONLY=(
   # miscelanious
   # go
   # neovim
-  # linux_desktop
+  # linux_desktop  # unavailable on MicroOS
   # bitwarden
   # terraform  # includes tflint
   # yq
@@ -70,6 +71,10 @@ INSTALL_ONLY=(
 )
 
 function custom_install() {
+  # This example uses Debian packages.
+  if [[ $PLATFORM != debian ]]; then
+    return 0
+  fi
   as_root apt-get install -y sway foot
   mkdir -p $HOME/.config/sway
   echo 'default_border pixel 0
@@ -88,6 +93,21 @@ input * {
   kubectl_alias "kubectl get deployments" kgd
 }
 ```
+
+## openSUSE MicroOS
+
+Run `./setup.sh` as your normal user. If any required RPMs are missing, the script stages them in one `transactional-update --continue` transaction and exits. Reboot into the new snapshot and run `./setup.sh` again to configure your shell and install the remaining tools.
+
+MicroOS manages system updates. The script uses distribution packages where available and installs upstream tools in your home directory without adding vendor repositories. It leaves Docker service management to you.
+
+Example `~/.workbench`:
+
+```bash
+INSTALL_ONLY=(kubectl helm k9s)
+WORKBENCH_RPMS=(strace)  # additional packages to stage before custom_install
+```
+
+Run `./setup.sh --print-packages` on any supported platform to list the selected MicroOS RPMs, including base requirements and `WORKBENCH_RPMS`. This reads `~/.workbench` and exits before staging packages, configuring your shell or calling `custom_install`.
 
 ## Termux
 

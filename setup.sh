@@ -3,12 +3,7 @@
 set -e -o pipefail
 
 export USE_SUDO=
-
-export BIN_PATH=/usr/local/bin
-export PKG_ARCH=
-export OS_ARCH=
 export COMPLETION_FOLDER="$HOME/completions"
-mkdir -p $COMPLETION_FOLDER
 _bashrc=$HOME/.bashrc
 
 export _CURL="curl -sS"
@@ -70,7 +65,7 @@ installed_version() {
 # works without sudo (running as root, Termux) where it just sets them for the command.
 # usage: as_root apt-get install -y jq
 as_root() {
-  $USE_SUDO env DEBIAN_FRONTEND=noninteractive \
+  $USE_SUDO env ${DEBIAN_FRONTEND:+"DEBIAN_FRONTEND=$DEBIAN_FRONTEND"} \
     ${http_proxy:+"http_proxy=$http_proxy"} ${https_proxy:+"https_proxy=$https_proxy"} ${no_proxy:+"no_proxy=$no_proxy"} \
     "$@"
 }
@@ -92,9 +87,40 @@ install_linux_bin() {
   if [[ "$TERMUX" == "true" ]]; then
     mv -f "$1" "$PROOT_BIN_PATH/$2"
     proot_wrapper "$2"
+  elif [[ $PLATFORM == microos ]]; then
+    # Keep upstream binaries off the read-only root filesystem.
+    install -m 755 "$1" "$BIN_PATH/$2"
   else
     $USE_SUDO mv -f "$1" "$BIN_PATH/$2"
   fi
+}
+
+# Generate completions as the user, replacing the previous file only on success.
+# usage: write_completion helm; write_completion bitwarden bws completions bash
+write_completion() {
+  local name=$1 tmp
+  shift
+  if (( $# == 0 )); then
+    set -- "$name" completion bash
+  fi
+  tmp=$(mktemp "$COMPLETION_FOLDER/.$name.XXXXXXXX")
+  if ! "$@" >"$tmp"; then
+    rm -f "$tmp"
+    log_red "Failed to generate completions for $name" >&2
+    return 1
+  fi
+  mv -f "$tmp" "$COMPLETION_FOLDER/$name"
+}
+
+# For CLIs provided by a staged RPM on MicroOS and downloaded elsewhere.
+# The component still sets up its aliases and checks the installed version.
+setup_cli() {
+  local name=$1 download=$2
+  log_red "Installing $name"
+  if [[ $PLATFORM != microos ]]; then
+    "$download"
+  fi
+  write_completion "$name"
 }
 
 # Writes code into $_bashrc as a block between the lines "#<section>" and "#/<section>", replacing the block if it
@@ -137,44 +163,91 @@ function proxy() {
 export http_proxy=$HTTP_PROXY
 export HTTP_PROXY=$HTTP_PROXY
 export HTTPS_PROXY=$HTTP_PROXY"
-    $USE_SUDO echo "Acquire::http::Proxy \"$HTTP_PROXY\";
+    if [[ $PLATFORM != microos ]]; then
+      echo "Acquire::http::Proxy \"$HTTP_PROXY\";
 Acquire::https::Proxy \"$HTTP_PROXY\";" | $USE_SUDO tee /etc/apt/apt.conf
+    fi
+  fi
+}
+
+detect_platform() {
+  OS_ARCH=$(uname -m)
+  case $OS_ARCH in
+    x86_64) PKG_ARCH=amd64 ;;
+    aarch64) PKG_ARCH=arm64 ;;
+    *) log_red "Unsupported architecture: $OS_ARCH" >&2; return 1 ;;
+  esac
+  export OS_ARCH PKG_ARCH
+
+  export TERMUX=false BIN_PATH=/usr/local/bin
+  # The RPM list can be previewed on any host, without sudo or package managers.
+  if [[ ${1:-} == --print-packages ]]; then
+    PLATFORM=microos
+  elif command -v termux-info >/dev/null; then
+    PLATFORM=termux
+    TERMUX=true
+  elif command -v transactional-update >/dev/null && command -v rpm >/dev/null; then
+    PLATFORM=microos
+  elif command -v apt-get >/dev/null; then
+    PLATFORM=debian
+  else
+    log_red "Expected Debian/Ubuntu, Termux or openSUSE MicroOS with transactional-update and rpm." >&2
+    return 1
+  fi
+  export PLATFORM
+  if [[ $PLATFORM == microos ]]; then
+    BIN_PATH="$HOME/.local/bin"
+    if (( EUID != 0 )); then
+      USE_SUDO=sudo
+    fi
+  fi
+}
+
+# Check the booted RPM database, including virtual provides (e.g. python3-pip).
+# --continue preserves updates already staged for the next boot by MicroOS.
+stage_packages() {
+  local package
+  local -a missing=()
+  for package in "$@"; do
+    if ! rpm -q --quiet --whatprovides "$package"; then
+      missing+=("$package")
+    fi
+  done
+  if ((${#missing[@]})); then
+    if [[ -n $USE_SUDO ]] && ! command -v sudo >/dev/null; then
+      echo "Missing sudo. Stage the RPMs as root, then rerun as your normal user:" >&2
+      printf 'transactional-update --continue --non-interactive pkg install --no-recommends' >&2
+      printf ' %q' "${missing[@]}" >&2
+      printf '\n' >&2
+      exit 1
+    fi
+    printf 'Staging RPMs: %s\n' "${missing[*]}"
+    as_root transactional-update --continue --non-interactive pkg install --no-recommends "${missing[@]}"
+    log_red "Reboot into the new snapshot, then rerun ./setup.sh to finish setup."
+    exit 0
   fi
 }
 
 function prepare() {
-  sudo -v && export USE_SUDO="sudo" || log_red "no sudo found, continuing without"
-
-  export OS_ARCH=$(uname -m)
-  if [[ "$OS_ARCH" == "x86_64" ]]; then
-    export PKG_ARCH=amd64
-  fi
-  if [[ "$OS_ARCH" == "aarch64" ]]; then
-    export PKG_ARCH=arm64
-  fi
-
-  # only checks that termux-info exists: running it took about 4 seconds and printed a whole device report
-  if command -v termux-info >/dev/null; then
-    export TERMUX=true
+  mkdir -p "$COMPLETION_FOLDER"
+  if [[ $PLATFORM == microos ]]; then
+    mkdir -p "$BIN_PATH" "$HOME/.config"
+    export PATH="$BIN_PATH:$PATH"
+    add_to_profile workbench_path "export PATH=\"\$HOME/.local/bin:\$PATH\""
   else
-    export TERMUX=false
+    if (( EUID != 0 )) && command -v sudo >/dev/null && sudo -v; then
+      USE_SUDO=sudo
+    fi
+    if [[ "$TERMUX" == "true" ]]; then
+      termux_install
+    fi
+
+    export TZ=Europe/Berlin
+    export DEBIAN_FRONTEND=noninteractive
+    as_root apt-get update
+    as_root apt-get install -y curl wget git bash-completion jq unzip # unzip: terraform, vault and bitwarden ship as zip
+    as_root apt-get upgrade -y --with-new-pkgs                        # what "apt upgrade" does: may install new dependencies
   fi
-  echo TERMUX enabled: $TERMUX
-  if [[ "$TERMUX" == "true" ]]; then
-    :
-    termux_install
-  fi
-
-  # proxy
-  # rm -f /etc/apt/apt.conf.d/docker-clean # enable shell completion for apt in ubuntu docker image
-  # add_to_profile xdg 'XDG_CONFIG_HOME="$HOME/.config"'
-
-  export TZ=Europe/Berlin
-  export DEBIAN_FRONTEND=noninteractive
-
-  as_root apt-get update
-  as_root apt-get install -y curl wget git bash-completion jq unzip # unzip: terraform, vault and bitwarden ship as zip
-  as_root apt-get upgrade -y --with-new-pkgs                        # what "apt upgrade" does: may install new dependencies
 
   # The completions of the components (kubectl, helm, docker, ...) call functions of bash-completion
   # (_init_completion, _get_comp_words_by_ref, ...), without it every <TAB> on them fails with "command not found".
@@ -195,56 +268,44 @@ function terraform_install() {
   VERSION=$(gh_latest hashicorp/terraform)
   if [[ "$(installed_version terraform version)" == "$VERSION" ]]; then
     echo "terraform $VERSION already installed, skipping download"
+    if [[ "$TERMUX" == "true" ]]; then
+      proot_wrapper terraform # refresh wrappers written by earlier versions
+    fi
   else
     tmpdir="$(mktemp -d)"
     $_WGET https://releases.hashicorp.com/terraform/$VERSION/terraform_${VERSION}_linux_${PKG_ARCH}.zip -O "$tmpdir/terraform.zip"
     unzip "$tmpdir/terraform.zip" -d "$tmpdir"
-    if [[ "$TERMUX" == "true" ]]; then
-      mv -f "$tmpdir/terraform" $PROOT_BIN_PATH # started by the proot wrapper below
-    else
-      $USE_SUDO mv -f "$tmpdir/terraform" $BIN_PATH
-    fi
+    install_linux_bin "$tmpdir/terraform" terraform
     rm -rf "$tmpdir"
-  fi
-  if [[ "$TERMUX" == "true" ]]; then
-    # on every run, so wrappers written by earlier versions of this script get replaced too
-    proot_wrapper terraform
   fi
 
   terraform -install-autocomplete || echo "probably already added terraform autoinstall"
 
+  local terraform_bin=$BIN_PATH/terraform home_exports="export TF_VAR_home=$HOME"
+  local password_export="export PASSWORD=\$(bws secret list | yq e '.[] | select(.key == \"password\") | .value')
+export TF_VAR_password=\$PASSWORD"
   if [[ "$TERMUX" == "true" ]]; then
-    add_to_profile terraform 'complete -C $PREFIX/bin/terraform tf
-complete -C $PREFIX/bin/terraform terraform
-alias tf="terraform"
-alias tfi="terraform init"
-alias tfp="terraform plan"
-alias tfa="terraform apply"
-alias tfaa="terraform apply -auto-approve"
-alias tfd="terraform destroy"
-alias tfda="terraform destroy -auto-approve"'"
-export PASSWORD=\$(bws secret list | yq e '.[] | select(.key == \"password\") | .value')
-export TF_VAR_password=\$PASSWORD
-export TF_VAR_bitwarden_access_token=\$BWS_ACCESS_TOKEN
-export TF_VAR_home=$HOME
-export TF_VAR_prefix=$PREFIX
-export TF_VAR_portainer_endpoint=\$TF_VAR_portainer_endpoint" # -> set via .secure_vars
-  else
-    add_to_profile terraform "complete -C $BIN_PATH/terraform tf
-complete -C $BIN_PATH/terraform terraform"'
-alias tf="terraform"
-alias tfi="terraform init"
-alias tfp="terraform plan"
-alias tfa="terraform apply"
-alias tfaa="terraform apply -auto-approve"
-alias tfd="terraform destroy"
-alias tfda="terraform destroy -auto-approve"'"
-export PASSWORD=\$(bws secret list | yq e '.[] | select(.key == \"password\") | .value')
-export TF_VAR_password=\$PASSWORD
-export TF_VAR_bitwarden_access_token=\$BWS_ACCESS_TOKEN
-export TF_VAR_home=$HOME
-export TF_VAR_portainer_endpoint=\$TF_VAR_portainer_endpoint" # -> set via .secure_vars
+    home_exports+="
+export TF_VAR_prefix=$PREFIX"
+  elif [[ $PLATFORM == microos ]]; then
+    terraform_bin=$(command -v terraform)
+    password_export="if [[ -n \${BWS_ACCESS_TOKEN:-} ]] && command -v bws >/dev/null && command -v yq >/dev/null; then
+$password_export
+fi"
   fi
+  add_to_profile terraform "complete -C $terraform_bin tf
+complete -C $terraform_bin terraform"'
+alias tf="terraform"
+alias tfi="terraform init"
+alias tfp="terraform plan"
+alias tfa="terraform apply"
+alias tfaa="terraform apply -auto-approve"
+alias tfd="terraform destroy"
+alias tfda="terraform destroy -auto-approve"'"
+$password_export
+export TF_VAR_bitwarden_access_token=\$BWS_ACCESS_TOKEN
+$home_exports
+export TF_VAR_portainer_endpoint=\$TF_VAR_portainer_endpoint" # -> set via .secure_vars
 
   terraform --version
 
@@ -267,9 +328,7 @@ export TF_VAR_portainer_endpoint=\$TF_VAR_portainer_endpoint" # -> set via .secu
   tflint --version
 }
 
-function kustomize_install() {
-  log_red "Installing kustomize"
-
+download_kustomize() {
   # repo also releases api/, kyaml/, cmd/config/ -> only consider kustomize/vX.Y.Z tags
   VERSION=$(gh_latest kubernetes-sigs/kustomize kustomize/v)
   if [[ "$(installed_version kustomize version)" == "$VERSION" ]]; then
@@ -292,9 +351,11 @@ function kustomize_install() {
       rm -rf "$tmpdir"
     fi
   fi
-  kustomize completion bash >completion_kustomize
-  $USE_SUDO mv -f completion_kustomize $COMPLETION_FOLDER/kustomize
-  add_to_profile kustomize 'source'" $COMPLETION_FOLDER/kustomize"' 
+}
+
+function kustomize_install() {
+  setup_cli kustomize download_kustomize
+  add_to_profile kustomize 'source'" $COMPLETION_FOLDER/kustomize"'
 alias touchk="touch kustomization.yaml && (kustomize edit remove resource \$(yq '"'.resources[]'"' kustomization.yaml) 2> /dev/null || \:) && kustomize edit add resource *.yaml && kustomize edit add resource */ 2>/dev/null || \:"'
   kustomize version
 }
@@ -304,7 +365,7 @@ function helm_install() {
 
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y helm
-  else
+  elif [[ $PLATFORM == debian ]]; then
     # Helm 4: Helm 3 only gets security fixes, until Feb 2027. The installer skips the download if the latest version
     # is installed already and verifies the checksum. Runs as root: it reads USE_SUDO itself and only uses sudo for
     # "true", with our exported USE_SUDO=sudo it would try to copy into /usr/local/bin as the normal user.
@@ -314,8 +375,7 @@ function helm_install() {
     rm -rf "$tmpdir"
   fi
 
-  helm completion bash >completion_helm
-  $USE_SUDO mv -f completion_helm $COMPLETION_FOLDER/helm
+  write_completion helm
   add_to_profile helm "source $COMPLETION_FOLDER/helm"
   helm version
 }
@@ -347,7 +407,7 @@ function kubectl_install() {
 
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y kubectl
-  else
+  elif [[ $PLATFORM == debian ]]; then
     VERSION=$(curl -LsS https://dl.k8s.io/release/stable.txt)
     if [[ "$(installed_version kubectl version --client)" == "${VERSION#v}" ]]; then
       echo "kubectl $VERSION already installed, skipping download"
@@ -360,12 +420,13 @@ function kubectl_install() {
     fi
   fi
 
-  kubectl completion bash >completion_kubectl
+  write_completion kubectl
+  local completion="$COMPLETION_FOLDER/kubectl"
   # Makes aliases created via kubectl_alias complete like the command they stand for: __start_kubectl calls this
   # right before asking kubectl for completions. It expands the alias in the local words and cword of
   # __start_kubectl (bash variables are dynamically scoped), e.g. "kgp a<TAB>": words (kgp a), cword 1
   # -> words (kubectl get pods a), cword 3. Generic, aliases need no completion code of their own.
-  cat >>completion_kubectl <<'EOF'
+  cat >>"$completion" <<'EOF'
 
 # added by workbench setup.sh, see kubectl_install there
 __kubectl_expand_alias()
@@ -382,10 +443,9 @@ __kubectl_expand_alias()
 }
 EOF
   local anchor='__kubectl_debug "========= starting completion logic =========="'
-  sed -i "s/^\( *\)$anchor\$/\1__kubectl_expand_alias\n&/" completion_kubectl
-  grep -q '^ *__kubectl_expand_alias$' completion_kubectl ||
+  sed -i "s/^\( *\)$anchor\$/\1__kubectl_expand_alias\n&/" "$completion"
+  grep -q '^ *__kubectl_expand_alias$' "$completion" ||
     log_red "kubectl completion changed, adapt kubectl_install: aliases like kgp won't complete correctly"
-  $USE_SUDO mv -f completion_kubectl $COMPLETION_FOLDER/kubectl
 
   # somehow completion only works when it's sourced last, see finish
   echo "source $COMPLETION_FOLDER/kubectl" >"$HOME/.kubectl_aliases"
@@ -434,12 +494,11 @@ function oc_install() {
     tmpdir="$(mktemp -d)"
     $_WGET "$mirror/$VERSION/openshift-client-linux$arch_suffix-$VERSION.tar.gz" -O "$tmpdir/oc.tar.gz"
     tar -xzf "$tmpdir/oc.tar.gz" -C "$tmpdir" oc # the archive also contains a kubectl
-    $USE_SUDO mv -f "$tmpdir/oc" "$BIN_PATH"
+    install_linux_bin "$tmpdir/oc" oc
     rm -rf "$tmpdir"
   fi
 
-  oc completion bash >completion_oc
-  $USE_SUDO mv -f completion_oc $COMPLETION_FOLDER/oc
+  write_completion oc
   add_to_profile oc "source $COMPLETION_FOLDER/oc
 alias o=oc"
   oc version --client
@@ -478,23 +537,32 @@ function krew_install() {
   "$KREW_BIN" version
 }
 
+# Expose MicroOS tools as kubectl plugins without replacing user plugins
+# or installing duplicate copies through Krew.
+kubectl_plugin() {
+  local path="$BIN_PATH/kubectl-$1"
+  if [[ ! -e "$path" && ! -L "$path" ]]; then
+    ln -s "$2" "$path"
+  fi
+}
+
 function kubectx_install() {
   log_red "Installing kubectx"
 
-  # skip version check, seems to very rarely get updates but not releases..just use master as it's just a bash script
-  tmpdir="$(mktemp -d)"
-  git clone https://github.com/ahmetb/kubectx.git "$tmpdir/kubectx"
-  pushd "$tmpdir/kubectx"
-  $USE_SUDO mv -f kubectx $BIN_PATH
-  $USE_SUDO mv -f kubens $BIN_PATH
-  popd
-  rm -rf "$tmpdir"
-
-  if [[ "$TERMUX" == "true" ]]; then
-    :
+  if [[ $PLATFORM == microos ]]; then
+    kubectl_plugin ctx /usr/bin/kubectx
+    kubectl_plugin ns /usr/bin/kubens
   else
-    "$KREW_BIN" install ctx
-    "$KREW_BIN" install ns
+    # Use master for the shell scripts: updates rarely get releases.
+    tmpdir="$(mktemp -d)"
+    git clone https://github.com/ahmetb/kubectx.git "$tmpdir/kubectx"
+    $USE_SUDO mv -f "$tmpdir/kubectx/kubectx" "$BIN_PATH"
+    $USE_SUDO mv -f "$tmpdir/kubectx/kubens" "$BIN_PATH"
+    rm -rf "$tmpdir"
+    if [[ $PLATFORM == debian ]]; then
+      "$KREW_BIN" install ctx
+      "$KREW_BIN" install ns
+    fi
   fi
 
   add_to_profile kubectx 'alias kctx="kubectx"
@@ -514,16 +582,16 @@ function netshoot_install() {
     tar -xvf "$tmpdir/netshoot.tar.gz" -C "$tmpdir"
     install_linux_bin "$tmpdir/kubectl-netshoot" netshoot
     rm -rf "$tmpdir"
-    if [[ "$TERMUX" == "true" ]]; then
-      :
-    else
+    if [[ $PLATFORM == debian ]]; then
       "$KREW_BIN" index add netshoot https://github.com/nilic/kubectl-netshoot.git || echo "index already added"
       "$KREW_BIN" install netshoot/netshoot
     fi
   fi
 
-  netshoot completion bash >completion_netshoot
-  $USE_SUDO mv -f completion_netshoot $COMPLETION_FOLDER/netshoot
+  if [[ $PLATFORM == microos ]]; then
+    kubectl_plugin netshoot "$(command -v netshoot)"
+  fi
+  write_completion netshoot
   add_to_profile netshoot "alias netshoot='k netshoot run tmp'
 source $COMPLETION_FOLDER/netshoot"
   netshoot version
@@ -534,7 +602,7 @@ function k9s_install() {
 
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y k9s
-  else
+  elif [[ $PLATFORM == debian ]]; then
     VERSION=$(gh_latest derailed/k9s)
     if [[ "$(installed_version k9s version)" == "$VERSION" ]]; then
       echo "k9s $VERSION already installed, skipping download"
@@ -547,18 +615,17 @@ function k9s_install() {
     fi
   fi
 
-  k9s completion bash >completion_k9s
-  $USE_SUDO mv -f completion_k9s $COMPLETION_FOLDER/k9s
+  write_completion k9s
   add_to_profile k9s "source $COMPLETION_FOLDER/k9s
 alias kd=k9s"
 
-  mkdir -p $HOME/.config/k9s
+  mkdir -p "$HOME/.config/k9s"
 
   echo 'k9s:
   liveViewAutoRefresh: true
   refreshRate: 1
   reactive: true
-  noIcons: false' >$HOME/.config/k9s/config.yaml
+  noIcons: false' >"$HOME/.config/k9s/config.yaml"
 
   echo 'hotKeys:
   F1:
@@ -596,7 +663,7 @@ alias kd=k9s"
   F12:
     shortCut: F12
     description: context
-    command: context' >$HOME/.config/k9s/hotkeys.yaml
+    command: context' >"$HOME/.config/k9s/hotkeys.yaml"
 
   k9s version
 }
@@ -607,7 +674,9 @@ function go_install() {
   export GO_HOME=$HOME/go
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y golang
-    # go itself is in $PREFIX/bin, only the go install targets in GO_HOME/bin need to go on PATH
+  fi
+  if [[ $PLATFORM != debian ]]; then
+    # Go itself is packaged; only go install targets need to go on PATH.
     add_to_profile go "export PATH=\"\$PATH:$GO_HOME/bin\""
     export PATH="$PATH:$GO_HOME/bin"
   else
@@ -646,7 +715,7 @@ function kubecolor_install() {
 
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y kubecolor # packaged there, no go build
-  else
+  elif [[ $PLATFORM == debian ]]; then
     go install github.com/kubecolor/kubecolor@latest
   fi
 
@@ -684,10 +753,11 @@ function run-it() {
     return
   fi
 
-  as_root apt-get -y install docker.io docker-buildx
+  if [[ $PLATFORM == debian ]]; then
+    as_root apt-get -y install docker.io docker-buildx
+  fi
 
-  docker completion bash >completion_docker
-  $USE_SUDO mv -f completion_docker $COMPLETION_FOLDER/docker
+  write_completion docker
   add_to_profile docker 'function run-it() {
   docker run -v "${PWD}:/pwd" "$1" /bin/bash -c : || ( echo fallback to sh && docker run -it -v "${PWD}:/pwd" "$1" /bin/sh ) && docker run -it -v "${PWD}:/pwd" "$1" /bin/bash
 }
@@ -696,8 +766,10 @@ alias rit=run-it
 alias dbt="docker build . -t"'"
 source $COMPLETION_FOLDER/docker
 complete -F __start_docker docker"
-  as_root systemctl enable --now docker
-  docker run --rm hello-world
+  if [[ $PLATFORM == debian ]]; then
+    as_root systemctl enable --now docker
+    docker run --rm hello-world
+  fi
   docker --version
 }
 
@@ -715,7 +787,7 @@ function kubectl_neat_install() {
       mv -f "$tmpdir/kubectl-neat" $BIN_PATH
       rm -rf "$tmpdir"
     fi
-  else
+  elif [[ $PLATFORM == debian ]]; then
     "$KREW_BIN" install neat
   fi
 
@@ -723,9 +795,7 @@ function kubectl_neat_install() {
   kubectl-neat version
 }
 
-function kyverno_install() {
-  log_red "Installing kyverno"
-
+download_kyverno() {
   VERSION=$(gh_latest kyverno/kyverno)
   F_ARCH=$OS_ARCH
   if [[ "$F_ARCH" == "aarch64" ]]; then
@@ -741,16 +811,15 @@ function kyverno_install() {
     install_linux_bin "$tmpdir/kyverno" kyverno
     rm -rf "$tmpdir"
   fi
+}
 
-  kyverno completion bash >completion_kyverno
-  $USE_SUDO mv -f completion_kyverno $COMPLETION_FOLDER/kyverno
+function kyverno_install() {
+  setup_cli kyverno download_kyverno
   add_to_profile kyverno "source $COMPLETION_FOLDER/kyverno"
   kyverno version
 }
 
-function istioctl_install() {
-  log_red "Installing istioctl"
-
+download_istioctl() {
   VERSION=$(gh_latest istio/istio)
   if [[ "$(installed_version istioctl version --remote=false)" == "$VERSION" ]]; then
     echo "istioctl $VERSION already installed, skipping download"
@@ -761,9 +830,10 @@ function istioctl_install() {
     install_linux_bin "$tmpdir"/istio-*/bin/istioctl istioctl
     rm -rf "$tmpdir"
   fi
+}
 
-  istioctl completion bash >completion_istioctl
-  $USE_SUDO mv -f completion_istioctl $COMPLETION_FOLDER/istioctl
+function istioctl_install() {
+  setup_cli istioctl download_istioctl
   add_to_profile istioctl "source $COMPLETION_FOLDER/istioctl"
   istioctl version --remote=false
 }
@@ -789,15 +859,17 @@ function silo_install() {
   # Midnight Commander can stay installed: in interactive shells the mc alias below takes precedence over /usr/bin/mc
   # instead of mcli --autocompletion: that appends to the passwd user's .bashrc (ignores $HOME), outside of any section.
   # Completion works for the alias too: mcli treats calls for "mc" as completion requests, whatever its own name
-  add_to_profile silo "complete -C $BIN_PATH/mcli mcli
+  local mcli_bin=$BIN_PATH/mcli
+  if [[ $PLATFORM == microos ]]; then
+    mcli_bin=$(command -v mcli)
+  fi
+  add_to_profile silo "complete -C $mcli_bin mcli
 alias mc=mcli
-complete -C $BIN_PATH/mcli mc"
+complete -C $mcli_bin mc"
   mcli --version
 }
 
-function yq_install() {
-  log_red "Installing yq"
-
+download_yq() {
   VERSION=$(gh_latest mikefarah/yq)
   if [[ "$(installed_version yq --version)" == "$VERSION" ]]; then
     echo "yq $VERSION already installed, skipping download"
@@ -808,9 +880,10 @@ function yq_install() {
     $USE_SUDO mv -f "$tmpdir/yq" $BIN_PATH
     rm -rf "$tmpdir"
   fi
+}
 
-  yq completion bash >completion_yq
-  $USE_SUDO mv -f completion_yq $COMPLETION_FOLDER/yq
+function yq_install() {
+  setup_cli yq download_yq
   add_to_profile yq "source $COMPLETION_FOLDER/yq"
   yq --version
 }
@@ -836,7 +909,7 @@ function ccat_install() {
       tmpdir="$(mktemp -d)"
       $_WGET https://github.com/batmac/ccat/releases/download/v$VERSION/ccat-$VERSION-linux-$PKG_ARCH.tar.gz -O "$tmpdir/ccat.tar.gz"
       tar -xvf "$tmpdir/ccat.tar.gz" -C "$tmpdir"
-      $USE_SUDO mv -f "$tmpdir/ccat" $BIN_PATH
+      install_linux_bin "$tmpdir/ccat" ccat
       rm -rf "$tmpdir"
     fi
   fi
@@ -846,9 +919,7 @@ alias _cat='command cat'"
   ccat --version
 }
 
-function talosctl_install() {
-  log_red "Installing talosctl"
-
+download_talosctl() {
   VERSION=$(gh_latest siderolabs/talos)
   if [[ "$(installed_version talosctl version --client)" == "$VERSION" ]]; then
     echo "talosctl $VERSION already installed, skipping download"
@@ -864,9 +935,10 @@ function talosctl_install() {
     install_linux_bin "$tmpdir/$asset" talosctl
     rm -rf "$tmpdir"
   fi
+}
 
-  talosctl completion bash >completion_talosctl
-  $USE_SUDO mv -f completion_talosctl $COMPLETION_FOLDER/talosctl
+function talosctl_install() {
+  setup_cli talosctl download_talosctl
   add_to_profile talosctl "source $COMPLETION_FOLDER/talosctl
 alias tctl=talosctl"
   talosctl version --client
@@ -877,6 +949,10 @@ function python_install() {
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y python
     pip install pipx
+  elif [[ $PLATFORM == microos ]]; then
+    if ! command -v python >/dev/null; then
+      ln -s /usr/bin/python3 "$BIN_PATH/python"
+    fi
   else
     as_root apt-get install -y python3 python3-pip python-is-python3 python3-setuptools pip pipx
   fi
@@ -890,9 +966,7 @@ function speedtest_install() {
 alias fast=speedtest'
 }
 
-function operator_sdk_install() {
-  log_red "Installing operator-sdk"
-
+download_operator_sdk() {
   VERSION=$(gh_latest operator-framework/operator-sdk)
   if [[ "$(installed_version operator-sdk version)" == "$VERSION" ]]; then
     echo "operator-sdk $VERSION already installed, skipping build"
@@ -913,16 +987,15 @@ function operator_sdk_install() {
       rm -rf "$tmpdir"
     fi
   fi
+}
 
-  operator-sdk completion bash >completion_operator_sdk
-  $USE_SUDO mv -f completion_operator_sdk $COMPLETION_FOLDER/operator-sdk
+function operator_sdk_install() {
+  setup_cli operator-sdk download_operator_sdk
   add_to_profile operator_sdk "source $COMPLETION_FOLDER/operator-sdk"
   operator-sdk version
 }
 
-function argocd_install() {
-  log_red "Installing argocd"
-
+download_argocd() {
   VERSION=$(gh_latest argoproj/argo-cd)
   if [[ "$(installed_version argocd version --client --short)" == "$VERSION" ]]; then
     echo "argocd $VERSION already installed, skipping download"
@@ -933,21 +1006,18 @@ function argocd_install() {
     install_linux_bin "$tmpdir/argocd" argocd
     rm -rf "$tmpdir"
   fi
+}
 
-  argocd completion bash >completion_argocd
-  $USE_SUDO mv -f completion_argocd $COMPLETION_FOLDER/argocd
+function argocd_install() {
+  setup_cli argocd download_argocd
   add_to_profile argocd "source $COMPLETION_FOLDER/argocd"
   argocd version --client
 }
 
-function virtctl_install() {
-  log_red "Installing virtctl"
-
+download_virtctl() {
   VERSION=$($_CURL https://storage.googleapis.com/kubevirt-prow/release/kubevirt/kubevirt/stable.txt)
 
-  if [[ "$TERMUX" == "true" ]]; then
-    :
-  else
+  if [[ $PLATFORM == debian ]]; then
     kubectl krew install virt
   fi
 
@@ -960,9 +1030,16 @@ function virtctl_install() {
     install_linux_bin "$tmpdir/virtctl" virtctl
     rm -rf "$tmpdir"
   fi
+}
 
-  virtctl completion bash >completion_virtctl
-  $USE_SUDO mv -f completion_virtctl $COMPLETION_FOLDER/virtctl
+function virtctl_install() {
+  log_red "Installing virtctl"
+  if [[ $PLATFORM == microos ]]; then
+    kubectl_plugin virt /usr/bin/virtctl
+  else
+    download_virtctl
+  fi
+  write_completion virtctl
   add_to_profile virtctl "source $COMPLETION_FOLDER/virtctl
 alias v=virtctl
 alias vc=virtctl
@@ -979,7 +1056,7 @@ function neovim_install() {
     # stylua packaged instead of cargo install: that compiled it, with a rust toolchain (~600 MB) installed just for it
     apt install -y ruby neovim lua54 luarocks lua-language-server stylua
     go install github.com/hashicorp/terraform-ls@latest
-  else
+  elif [[ $PLATFORM == debian ]]; then
     # libatomic1: needed by the official node binaries; build-essential: make/gcc for the luarocks + luasocket
     # builds below. Both used to come along with apt's npm.
     as_root apt-get -y install ruby-full fd-find lua5.4 liblua5.4-0 liblua5.4-dev build-essential libatomic1
@@ -1125,7 +1202,9 @@ export VISUAL=nvim"
     echo 'vim.opt.smoothscroll = false' >>$HOME/.config/nvim/lua/config/options.lua
   fi
 
-  as_root gem install --no-document neovim
+  if [[ $PLATFORM != microos ]]; then
+    as_root gem install --no-document neovim
+  fi
 
   export OSC52_FIX='-- fix for terminal copy/paste timeout
 function no_paste(reg)
@@ -1168,10 +1247,10 @@ vim.opt.clipboard = "unnamedplus"'
 
   if [[ "$TERMUX" == "true" ]]; then
     log_red "on termux"
-    echo "$OSC52_FIX_TERMUX" >>$HOME/.config/nvim/init.lua
+    echo "$OSC52_FIX_TERMUX" >>"$HOME/.config/nvim/init.lua"
   else
     log_red "on normal linux"
-    echo "$OSC52_FIX" >>$HOME/.config/nvim/init.lua
+    echo "$OSC52_FIX" >>"$HOME/.config/nvim/init.lua"
   fi
 
 }
@@ -1181,7 +1260,10 @@ function antigravity_install() {
 
   # native installer puts the binary in ~/.local/bin and self-updates; must not run with sudo.
   # It picks the matching build itself (glibc/musl, and the Bionic one on termux).
-  export PATH="$PATH:$HOME/.local/bin"
+  if [[ $PLATFORM != microos ]]; then
+    export PATH="$PATH:$HOME/.local/bin"
+    add_to_profile antigravity 'export PATH="$PATH:$HOME/.local/bin"'
+  fi
   if command -v agy >/dev/null; then
     # the installer exits early once agy exists, updates go through agy itself
     agy update || log_red "agy update failed, keeping the installed version"
@@ -1190,8 +1272,6 @@ function antigravity_install() {
   fi
 
   # GEMINI_API_KEY only gets used by agy with "modelProvider": "gemini" in settings.json, by default it signs in with a Google account
-  add_to_profile antigravity 'export PATH="$PATH:$HOME/.local/bin"'
-
   # merge instead of overwrite: agy keeps its own state (chosen model, trusted workspaces) in this file.
   # Telemetry has no settings.json key, it's stored with the account -> disable via /config
   local settings=$HOME/.gemini/antigravity-cli/settings.json
@@ -1208,7 +1288,7 @@ function codex_install() {
 
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y codex
-  else
+  elif [[ $PLATFORM == debian ]]; then
     # Standalone installer instead of npm: no node needed, puts the binary in ~/.local/bin and self-updates; must not
     # run with sudo. Only downloads if a newer release exists. Non-interactive: it would ask on /dev/tty whether to
     # uninstall an npm-installed codex and whether to start codex.
@@ -1222,10 +1302,13 @@ function codex_install() {
     $_CURL -fL https://chatgpt.com/codex/install.sh | CODEX_INSTALL_DIR="$HOME/.local/bin" CODEX_NON_INTERACTIVE=1 sh
   fi
 
-  codex completion bash >completion_codex
-  $USE_SUDO mv -f completion_codex $COMPLETION_FOLDER/codex
-  add_to_profile codex "source $COMPLETION_FOLDER/codex"'
-export PATH="$PATH:$HOME/.local/bin"
+  write_completion codex
+  local profile="source $COMPLETION_FOLDER/codex"
+  if [[ $PLATFORM != microos ]]; then
+    profile+='
+export PATH="$PATH:$HOME/.local/bin"'
+  fi
+  add_to_profile codex "$profile"'
 alias co=codex'
   codex --version
 }
@@ -1268,7 +1351,7 @@ Pin-Priority: 500' >$PREFIX/etc/apt/preferences.d/opencode-bionic
     # came first on PATH
     rm -rf "$HOME/.opencode/bin"
     rmdir "$HOME/.opencode" 2>/dev/null || true
-  else
+  elif [[ $PLATFORM == debian ]]; then
     # native installer puts the binary in ~/.opencode/bin; must not run with sudo.
     # --no-modify-path: PATH goes into the profile section below instead of an unmanaged .bashrc line
     export PATH="$HOME/.opencode/bin:$PATH"
@@ -1289,7 +1372,22 @@ Pin-Priority: 500' >$PREFIX/etc/apt/preferences.d/opencode-bionic
   #   Best effort: "2>/dev/null" and "2>&1" stay allowed, but so do "2>file" and unspaced "cmd>file".
   # - external_directory is only a gate in front of read/edit/shell outside the project; those keep their own rules
   if [[ ! -f $HOME/.config/opencode/opencode.json ]]; then
-    mkdir -p $HOME/.config/opencode
+    mkdir -p "$HOME/.config/opencode"
+    local package_rules
+    if [[ $PLATFORM == microos ]]; then
+      package_rules='    { "action": "shell", "resource": "rpm -qa", "effect": "allow" },
+    { "action": "shell", "resource": "zypper repos", "effect": "allow" },'
+    else
+      package_rules='    { "action": "shell", "resource": "dpkg -l *", "effect": "allow" },
+    { "action": "shell", "resource": "dpkg -L *", "effect": "allow" },
+    { "action": "shell", "resource": "dpkg -s *", "effect": "allow" },
+    { "action": "shell", "resource": "dpkg -S *", "effect": "allow" },
+    { "action": "shell", "resource": "dpkg-query *", "effect": "allow" },
+    { "action": "shell", "resource": "apt list *", "effect": "allow" },
+    { "action": "shell", "resource": "apt show *", "effect": "allow" },
+    { "action": "shell", "resource": "apt policy *", "effect": "allow" },
+    { "action": "shell", "resource": "apt-cache *", "effect": "allow" },'
+    fi
     echo '{
   "$schema": "https://opencode.ai/config.json",
   "permissions": [
@@ -1436,15 +1534,7 @@ Pin-Priority: 500' >$PREFIX/etc/apt/preferences.d/opencode-bionic
     { "action": "shell", "resource": "openssl x509 *", "effect": "allow" },
     { "action": "shell", "resource": "openssl version *", "effect": "allow" },
 
-    { "action": "shell", "resource": "dpkg -l *", "effect": "allow" },
-    { "action": "shell", "resource": "dpkg -L *", "effect": "allow" },
-    { "action": "shell", "resource": "dpkg -s *", "effect": "allow" },
-    { "action": "shell", "resource": "dpkg -S *", "effect": "allow" },
-    { "action": "shell", "resource": "dpkg-query *", "effect": "allow" },
-    { "action": "shell", "resource": "apt list *", "effect": "allow" },
-    { "action": "shell", "resource": "apt show *", "effect": "allow" },
-    { "action": "shell", "resource": "apt policy *", "effect": "allow" },
-    { "action": "shell", "resource": "apt-cache *", "effect": "allow" },
+'"$package_rules"'
     { "action": "shell", "resource": "pip list *", "effect": "allow" },
     { "action": "shell", "resource": "pip show *", "effect": "allow" },
     { "action": "shell", "resource": "pip freeze *", "effect": "allow" },
@@ -1758,10 +1848,10 @@ Pin-Priority: 500' >$PREFIX/etc/apt/preferences.d/opencode-bionic
     { "action": "shell", "resource": "*\">*", "effect": "ask" },
     { "action": "shell", "resource": "*.env*", "effect": "ask" }
   ]
-}' >$HOME/.config/opencode/opencode.json
+}' >"$HOME/.config/opencode/opencode.json"
   fi
 
-  if [[ "$TERMUX" == "true" ]]; then
+  if [[ $PLATFORM != debian ]]; then
     add_to_profile opencode 'alias oco=opencode'
   else
     add_to_profile opencode 'export PATH="$HOME/.opencode/bin:$PATH"
@@ -1773,10 +1863,13 @@ alias oco=opencode'
 function claude_install() {
   log_red "Installing claude"
 
-  local profile='export PATH="$PATH:$HOME/.local/bin"
-alias cl=claude'
+  local profile='alias cl=claude'
   # native installer puts the binary in ~/.local/bin and auto-updates; must not run with sudo
-  export PATH="$PATH:$HOME/.local/bin"
+  if [[ $PLATFORM != microos ]]; then
+    export PATH="$PATH:$HOME/.local/bin"
+    profile='export PATH="$PATH:$HOME/.local/bin"
+alias cl=claude'
+  fi
 
   if [[ "$TERMUX" == "true" ]]; then
     if [[ "$OS_ARCH" != "aarch64" ]]; then
@@ -1833,23 +1926,18 @@ function vault_install() {
   fi
   if [[ "$(installed_version "$vault_bin" version)" == "$VERSION" ]]; then
     echo "vault $VERSION already installed, skipping download"
+    if [[ "$TERMUX" == "true" ]]; then
+      proot_wrapper vault
+    fi
   else
     tmpdir="$(mktemp -d)"
     $_WGET https://releases.hashicorp.com/vault/$VERSION/vault_${VERSION}_linux_${PKG_ARCH}.zip -O "$tmpdir/vault.zip"
     unzip "$tmpdir/vault.zip" -d "$tmpdir"
-    if [[ "$TERMUX" == "true" ]]; then
-      # No vault build for Android, the linux one runs through the proot wrapper below like terraform. Building it from
-      # source took so much memory that Android killed Termux, with the build and everything else running in it.
-      mv -f "$tmpdir/vault" $PROOT_BIN_PATH
-    else
-      $USE_SUDO mv -f "$tmpdir/vault" $BIN_PATH
-    fi
+    install_linux_bin "$tmpdir/vault" vault
     rm -rf "$tmpdir"
   fi
 
   if [[ "$TERMUX" == "true" ]]; then
-    # on every run, so a vault built from source by earlier versions of this script gets replaced too
-    proot_wrapper vault
     # Not -autocomplete-install: without $USER, which Termux doesn't set, the linux build doesn't find the home directory
     # and installs nothing. It would also complete with the binary directly, where secret paths read from the server lack DNS.
     add_to_profile vault "complete -C $BIN_PATH/vault vault"
@@ -1873,31 +1961,24 @@ function bitwarden_install() {
 
   if [[ "$(installed_version bws --version)" == "$VERSION" ]]; then
     echo "bitwarden (bws) $VERSION already installed, skipping download"
+    if [[ "$TERMUX" == "true" ]]; then
+      proot_wrapper bws
+    fi
   else
     tmpdir="$(mktemp -d)"
     $_WGET https://github.com/bitwarden/sdk-sm/releases/download/bws-v$VERSION/bws-$OS_ARCH-unknown-linux-$BWS_ARCH-$VERSION.zip -O "$tmpdir/bws.zip"
     unzip "$tmpdir/bws.zip" -d "$tmpdir"
-    if [[ "$TERMUX" == "true" ]]; then
-      mv -f "$tmpdir/bws" $PROOT_BIN_PATH # started by the proot wrapper below
-    else
-      $USE_SUDO mv -f "$tmpdir/bws" $BIN_PATH
-    fi
+    install_linux_bin "$tmpdir/bws" bws
     rm -rf "$tmpdir"
   fi
-  if [[ "$TERMUX" == "true" ]]; then
-    # on every run, so wrappers written by earlier versions of this script get replaced too
-    proot_wrapper bws
-  fi
-
-  bws completions bash >completion_bitwarden
-  $USE_SUDO mv -f completion_bitwarden $COMPLETION_FOLDER/bitwarden
+  write_completion bitwarden bws completions bash
 
   add_to_profile bitwarden "source $COMPLETION_FOLDER/bitwarden
 source $HOME/.secure_vars"
 
-  touch $HOME/.secure_vars
-  chmod 600 $HOME/.secure_vars
-  source $HOME/.secure_vars
+  touch "$HOME/.secure_vars"
+  chmod 600 "$HOME/.secure_vars"
+  source "$HOME/.secure_vars"
   log_red "Set BWS_ACCESS_TOKEN in $HOME/.secure_vars"
   bws --version
 }
@@ -2101,13 +2182,11 @@ application/gzip=thunar.desktop;' >$HOME/.config/mimeapps.list
   sed -i 's/vim\.g\.clipboard = "osc52" --for ssh/vim\.api\.nvim_set_option\("clipboard", "unnamed"\) --for desktop linux/g' $HOME/.config/nvim/init.lua
 }
 
-function miscelanious_install() {
-  log_red "Installing miscelanious"
+install_apt_utilities() {
   as_root apt-get install -y duf gdu dos2unix rclone zoxide htop net-tools tree lsd tmux fastfetch parallel shellcheck
 
   FONT_FOLDER=$HOME/.local/share/fonts
   FONT_NAME="JetBrainsMonoNerdFont-Regular.ttf"
-  export INPUTRC_LOCATION=/etc/inputrc
   if [[ "$TERMUX" == "true" ]]; then
     export INPUTRC_LOCATION=$PREFIX/etc/inputrc
     apt install -y which ncurses-utils dnsutils apache2 # apache2 => needed for htpasswd for argocd bcrypt
@@ -2124,6 +2203,14 @@ function miscelanious_install() {
       unzip $tmpdir/JetBrainsMono.zip -d $tmpdir/fonts &&
       mv -f $tmpdir/fonts/JetBrainsMonoNerdFont-Regular.ttf $FONT_FOLDER/$FONT_NAME &&
       rm -rf $tmpdir)
+}
+
+function miscelanious_install() {
+  log_red "Installing miscelanious"
+  export INPUTRC_LOCATION=/etc/inputrc
+  if [[ $PLATFORM != microos ]]; then
+    install_apt_utilities
+  fi
 
   # In ~/.inputrc, not in the system file: that's a config file of the readline package, and once changed, a readline
   # update that changes it too stops at a dpkg prompt. With a ~/.inputrc readline skips the system file, so it's included.
@@ -2131,8 +2218,7 @@ function miscelanious_install() {
   [[ -f "$inputrc" ]] || echo "\$include $INPUTRC_LOCATION" >"$inputrc"
   grep -qxF "$inputrc_line" "$inputrc" || echo "$inputrc_line" >>"$inputrc"
 
-  zoxide init bash >completion_zoxide
-  $USE_SUDO mv -f completion_zoxide $COMPLETION_FOLDER/zoxide
+  write_completion zoxide zoxide init bash
 
   add_to_profile zoxide "source $COMPLETION_FOLDER/zoxide
 alias cd=z"
@@ -2174,8 +2260,10 @@ GET_NS="\$(kubectl config view --minify -o jsonpath='"'{..namespace}'"' 2> /dev/
 
 export PS1="\[$WHITE\][\[$CYAN\]\T\[$WHITE\]]\[$WHITE\][\[$MAGENTA\]\u@\h\[$WHITE\]]\[$WHITE\][\[$MAGENTA\]${GET_CTX}/${GET_NS}\[$WHITE\]]\[$BLUE\]\w\[$WHITE\]:\[$GREEN\] "'
 
-  sed -i 's/HISTSIZE.*//g' $_bashrc
-  sed -i 's/HISTFILESIZE.*//g' $_bashrc
+  if [[ $PLATFORM != microos ]]; then
+    sed -i 's/HISTSIZE.*//g' "$_bashrc"
+    sed -i 's/HISTFILESIZE.*//g' "$_bashrc"
+  fi
 
   add_to_profile hist '# Eternal bash history.
 # Undocumented feature which sets the size to "unlimited".
@@ -2194,7 +2282,16 @@ alias hist="history -a && history -r"
   add_to_profile bashrc "alias bashrc=\"vim $_bashrc\"
 alias src=\"source $_bashrc\""
 
-  add_to_profile apt "USE_SUDO=$USE_SUDO"'
+  if [[ $PLATFORM == microos ]]; then
+    add_to_profile rpm "USE_SUDO=$USE_SUDO"'
+alias ai="$USE_SUDO transactional-update --continue pkg install"
+alias aiy="$USE_SUDO transactional-update --continue --non-interactive pkg install"
+alias alu="zypper list-updates"
+alias aupd="$USE_SUDO zypper refresh"
+alias aupg="$USE_SUDO transactional-update --continue dup"
+alias ar="$USE_SUDO transactional-update --continue pkg remove"'
+  else
+    add_to_profile apt "USE_SUDO=$USE_SUDO"'
 alias ai="$USE_SUDO apt install"
 alias aiy="$USE_SUDO apt install -y"
 alias alu="$USE_SUDO apt list --upgradable"
@@ -2202,9 +2299,10 @@ alias aupd="$USE_SUDO apt update"
 alias aupg="$USE_SUDO apt upgrade"
 alias ar="$USE_SUDO apt remove"'
 
-  echo '#!/usr/bin/bash
-cd /mnt/c/Users/$WIN_USER' >$HOME/.win_home
-  add_to_profile home "alias home='source $HOME/.win_home'"
+    echo '#!/usr/bin/bash
+cd /mnt/c/Users/$WIN_USER' >"$HOME/.win_home"
+    add_to_profile home "alias home='source $HOME/.win_home'"
+  fi
 
   echo 'bind -n M-Left previous-window
 bind -n M-Right next-window
@@ -2215,7 +2313,7 @@ bind -n C-Up copy-mode -e \; send-keys -X scroll-up
 bind -T copy-mode C-Up send-keys -X scroll-up
 bind -T copy-mode C-Down send-keys -X scroll-down
 bind -T copy-mode-vi C-Up send-keys -X scroll-up
-bind -T copy-mode-vi C-Down send-keys -X scroll-down' >$HOME/.tmux.conf
+bind -T copy-mode-vi C-Down send-keys -X scroll-down' >"$HOME/.tmux.conf"
 }
 
 function termux_install() {
@@ -2339,6 +2437,10 @@ check_component_selection() {
 
   local component
   for component in "${INSTALL_ONLY[@]}" "${INSTALL_NOT[@]}"; do
+    if [[ $PLATFORM == microos && ( $component == linux_desktop || $component == termux ) ]]; then
+      log_red "Component '$component' is unavailable on MicroOS" >&2
+      exit 1
+    fi
     if ! declare -F "${component}_install" >/dev/null; then
       log_red "unknown component '$component' in INSTALL_ONLY/INSTALL_NOT: setup.sh has no function ${component}_install" >&2
       exit 1
@@ -2346,69 +2448,107 @@ check_component_selection() {
   done
 }
 
-# Runs the given install function unless INSTALL_ONLY/INSTALL_NOT deselect its component.
-# usage: install_component go_install
+# Queue selected installers in order. Additional arguments are RPM requirements,
+# collected up front so MicroOS can stage them all in a single transaction.
 install_component() {
   local component=${1%_install}
   if ((${#INSTALL_ONLY[@]})) && ! in_list "$component" "${INSTALL_ONLY[@]}"; then
-    echo "Skipping $component, not in INSTALL_ONLY"
+    if [[ $PLATFORM != microos ]]; then
+      echo "Skipping $component, not in INSTALL_ONLY"
+    fi
   elif in_list "$component" "${INSTALL_NOT[@]}"; then
-    echo "Skipping $component, in INSTALL_NOT"
+    if [[ $PLATFORM != microos ]]; then
+      echo "Skipping $component, in INSTALL_NOT"
+    fi
   else
-    "$1"
+    installers+=("$1")
+    shift
+    packages+=("$@")
   fi
 }
 
 install_tools() {
+  local installer
+  local -a installers=()
+  local -a packages=(curl wget git-core openssh-clients bash-completion jq unzip tar gzip ca-certificates-mozilla gawk findutils)
   check_component_selection
-  install_component miscelanious_install
-  install_component go_install
-  install_component neovim_install
-  install_component linux_desktop_install
+  install_component miscelanious_install duf gdu dos2unix rclone zoxide htop net-tools net-tools-deprecated \
+    tree lsd tmux fastfetch gnu_parallel ShellCheck iotop bind-utils sqlite3 apache2-utils ncurses-utils
+  install_component go_install go
+  install_component neovim_install neovim ruby 'rubygem(neovim)' fd lua54 lua54-devel lua54-luarocks lua54-luasocket \
+    gcc gcc-c++ make libatomic1 nodejs npm tree-sitter ripgrep
+  if [[ $PLATFORM != microos ]]; then
+    install_component linux_desktop_install
+  fi
   install_component bitwarden_install
   install_component terraform_install
-  install_component yq_install
-  install_component kustomize_install
-  install_component helm_install
-  install_component kubectl_install
+  install_component yq_install yq
+  install_component kustomize_install kustomize
+  install_component helm_install helm
+  install_component kubectl_install kubernetes-client
+  # The oc RPM conflicts with kubernetes-client and kubecolor's required provider.
   install_component oc_install
   install_component krew_install
-  install_component kubectx_install
+  install_component kubectx_install kubectx kubens
   install_component netshoot_install
-  install_component k9s_install
-  install_component kubecolor_install
-  install_component docker_install
-  install_component kubectl_neat_install
-  install_component istioctl_install
-  install_component kyverno_install
+  install_component k9s_install k9s
+  install_component kubecolor_install kubecolor
+  install_component docker_install docker docker-buildx
+  install_component kubectl_neat_install kubectl-neat
+  install_component istioctl_install istioctl
+  install_component kyverno_install kyverno
   install_component silo_install
   install_component ccat_install
-  install_component talosctl_install
-  install_component python_install
+  install_component talosctl_install talosctl
+  install_component python_install python3 python3-pip python3-setuptools python3-pipx
   install_component speedtest_install
-  install_component operator_sdk_install
-  install_component argocd_install
-  install_component virtctl_install
+  install_component operator_sdk_install operator-sdk
+  install_component argocd_install argocd-cli
+  install_component virtctl_install kubevirt-virtctl
   install_component antigravity_install
-  install_component codex_install
-  install_component opencode_install
+  install_component codex_install openai-codex
+  install_component opencode_install opencode
   install_component claude_install
   install_component vault_install
+
+  if [[ $PLATFORM == microos ]]; then
+    packages+=("${WORKBENCH_RPMS[@]}")
+    if [[ ${1:-} == --print-packages ]]; then
+      printf '%s\n' "${packages[@]}"
+      return
+    fi
+    stage_packages "${packages[@]}"
+    prepare
+  fi
+  for installer in "${installers[@]}"; do
+    "$installer"
+  done
   finish
-  cleanup_caches
+  if [[ $PLATFORM != microos ]]; then
+    cleanup_caches
+  fi
+  log_red "setup.sh finished successfully! Run 'source $HOME/.bashrc' or open a new bash shell to start using it."
 }
 
-prepare
+if (( $# > 1 )) || [[ $# == 1 && $1 != --print-packages ]]; then
+  echo "Usage: $0 [--print-packages]" >&2
+  exit 1
+fi
+
+detect_platform "$@"
+# Existing Debian and Termux customizations can depend on prepare (e.g. proot).
+# MicroOS must read the selection before staging packages or touching the profile.
+if [[ $PLATFORM != microos ]]; then
+  prepare
+fi
 
 # Sourced here at top level: inside a function, a "declare" in it would create variables local to that function
 # (declare -a INSTALL_ONLY=(...) silently installed everything). And not as "source ... || echo ...": that disables
 # set -e for the whole file, so failing commands in it went unnoticed.
 if [[ -f $HOME/.workbench ]]; then
   source "$HOME/.workbench"
-else
+elif [[ $PLATFORM != microos ]]; then
   echo "no customization found"
 fi
 
-install_tools
-
-log_red "setup.sh finished successfully! Run 'source $HOME/.bashrc' or open a new bash shell to start using!"
+install_tools "$@"
