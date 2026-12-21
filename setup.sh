@@ -2061,209 +2061,6 @@ source $HOME/.secure_vars"
   bws --version
 }
 
-function linux_desktop_install() {
-  begin_install || return 0
-  echo
-  if systemctl is-enabled display-manager >/dev/null 2>&1; then
-    log_red "Display manager enabled (GUI expected)"
-  else
-    log_red "No enabled display manager"
-    return 0
-  fi
-
-  as_root apt-get install xfce4-settings thunar brave-browser terminator
-  mkdir -p "$HOME/.config/terminator"
-  xdg-mime default thunar.desktop inode/directory application/x-gnome-saved-search
-  echo '[Default Applications]
-text/html=brave-browser.desktop
-x-scheme-handler/http=xfce4-web-browser.desktop
-x-scheme-handler/https=xfce4-web-browser.desktop
-x-scheme-handler/about=brave-browser.desktop
-x-scheme-handler/unknown=brave-browser.desktop
-inode/directory=thunar.desktop
-application/x-gnome-saved-search=thunar.desktop
-application/x-csh=userapp-nvim-0XR7G3.desktop
-application/x-shellscript=userapp-nvim-0XR7G3.desktop
-text/tcl=userapp-nvim-0XR7G3.desktop
-text/x-c++hdr=userapp-nvim-0XR7G3.desktop
-text/x-c++src=userapp-nvim-0XR7G3.desktop
-text/x-chdr=userapp-nvim-0XR7G3.desktop
-text/x-csharp=userapp-nvim-0XR7G3.desktop
-text/x-csrc=userapp-nvim-0XR7G3.desktop
-text/x-dsrc=userapp-nvim-0XR7G3.desktop
-text/x-gradle=userapp-nvim-0XR7G3.desktop
-text/x-groovy=userapp-nvim-0XR7G3.desktop
-text/x-java=userapp-nvim-0XR7G3.desktop
-text/x-makefile=userapp-nvim-0XR7G3.desktop
-text/x-moc=userapp-nvim-0XR7G3.desktop
-text/x-mof=userapp-nvim-0XR7G3.desktop
-text/x-objc++src=userapp-nvim-0XR7G3.desktop
-text/x-objcsrc=userapp-nvim-0XR7G3.desktop
-text/x-ooc=userapp-nvim-0XR7G3.desktop
-text/x-opencl-src=userapp-nvim-0XR7G3.desktop
-text/x-pascal=userapp-nvim-0XR7G3.desktop
-text/x-tex=userapp-nvim-0XR7G3.desktop
-text/x-vala=userapp-nvim-0XR7G3.desktop
-application/geo+json=brave-browser.desktop
-application/jrd+json=brave-browser.desktop
-application/json=brave-browser.desktop
-application/json-patch+json=brave-browser.desktop
-application/ld+json=brave-browser.desktop
-application/schema+json=brave-browser.desktop
-audio/ogg=brave-browser.desktop
-application/x-ipynb+json=brave-browser.desktop
-application/x-gerber-job=brave-browser.desktop
-application/x-xpinstall=brave-browser.desktop
-audio/flac=brave-browser.desktop
-audio/webm=brave-browser.desktop
-audio/x-flac+ogg=brave-browser.desktop
-audio/x-opus+ogg=brave-browser.desktop
-audio/x-speex+ogg=brave-browser.desktop
-audio/x-vorbis+ogg=brave-browser.desktop
-image/avif=brave-browser.desktop
-model/gltf+json=brave-browser.desktop
-video/ogg=brave-browser.desktop
-video/webm=brave-browser.desktop
-video/x-ogm+ogg=brave-browser.desktop
-video/x-theora+ogg=brave-browser.desktop
-application/appx=thunar.desktop
-application/appxbundle=thunar.desktop
-application/java-archive=thunar.desktop
-application/ovf=thunar.desktop
-application/vnd.apple.numbers=thunar.desktop
-application/vnd.apple.pages=thunar.desktop
-application/vnd.apple.keynote=thunar.desktop
-application/vnd.android.package-archive=thunar.desktop
-application/vnd.apple.pkpass=thunar.desktop
-application/vnd.google-earth.kmz=thunar.desktop
-application/vnd.ms-officetheme=thunar.desktop
-application/vnd.ms-visio.stencil.main+xml=thunar.desktop
-application/vnd.ms-visio.template.main+xml=thunar.desktop
-application/x-7z-compressed=thunar.desktop
-application/x-bzip2=thunar.desktop
-application/x-bzip2-compressed-tar=thunar.desktop
-application/x-compress=thunar.desktop
-application/x-compressed-tar=thunar.desktop
-application/x-gz-font-linux-psf=thunar.desktop
-application/x-lzip=thunar.desktop
-application/x-lzip-compressed-tar=thunar.desktop
-application/x-tar=thunar.desktop
-application/x-tarz=thunar.desktop
-application/x-xar=thunar.desktop
-application/x-xz=thunar.desktop
-application/x-xz-compressed-tar=thunar.desktop
-application/x-zip-compressed-fb2=thunar.desktop
-application/x-zstd-compressed-tar=thunar.desktop
-application/zip=thunar.desktop
-application/epub+zip=thunar.desktop
-application/gzip=thunar.desktop
-x-scheme-handler/http=xfce4-web-browser.desktop;
-x-scheme-handler/https=xfce4-web-browser.desktop;
-application/x-csh=userapp-nvim-0XR7G3.desktop;
-application/x-shellscript=userapp-nvim-0XR7G3.desktop;
-text/tcl=userapp-nvim-0XR7G3.desktop;
-text/x-c++hdr=userapp-nvim-0XR7G3.desktop;
-text/x-c++src=userapp-nvim-0XR7G3.desktop;
-text/x-chdr=userapp-nvim-0XR7G3.desktop;
-text/x-csharp=userapp-nvim-0XR7G3.desktop;
-text/x-csrc=userapp-nvim-0XR7G3.desktop;
-text/x-dsrc=org.gnome.TextEditor.desktop;userapp-nvim-0XR7G3.desktop;
-text/x-gradle=vim.desktop;userapp-nvim-0XR7G3.desktop;
-text/x-groovy=vim.desktop;userapp-nvim-0XR7G3.desktop;
-text/x-java=userapp-nvim-0XR7G3.desktop;
-text/x-makefile=userapp-nvim-0XR7G3.desktop;
-text/x-moc=userapp-nvim-0XR7G3.desktop;
-text/x-mof=vim.desktop;userapp-nvim-0XR7G3.desktop;
-text/x-objc++src=vim.desktop;userapp-nvim-0XR7G3.desktop;
-text/x-objcsrc=vim.desktop;userapp-nvim-0XR7G3.desktop;
-text/x-ooc=vim.desktop;userapp-nvim-0XR7G3.desktop;
-text/x-opencl-src=vim.desktop;userapp-nvim-0XR7G3.desktop;
-text/x-pascal=userapp-nvim-0XR7G3.desktop;
-text/x-tex=userapp-nvim-0XR7G3.desktop;
-text/x-vala=vim.desktop;userapp-nvim-0XR7G3.desktop;
-application/geo+json=brave-browser.desktop;
-application/jrd+json=brave-browser.desktop;
-application/json=brave-browser.desktop;
-application/json-patch+json=org.gnome.TextEditor.desktop;brave-browser.desktop;
-application/ld+json=firefox_firefox.desktop;brave-browser.desktop;
-application/schema+json=firefox_firefox.desktop;brave-browser.desktop;
-audio/ogg=brave-browser.desktop;
-application/x-ipynb+json=firefox_firefox.desktop;brave-browser.desktop;
-application/x-gerber-job=firefox_firefox.desktop;brave-browser.desktop;
-application/x-xpinstall=brave-browser.desktop;
-audio/flac=brave-browser.desktop;
-audio/webm=brave-browser.desktop;
-audio/x-flac+ogg=firefox_firefox.desktop;brave-browser.desktop;
-audio/x-opus+ogg=firefox_firefox.desktop;brave-browser.desktop;
-audio/x-speex+ogg=firefox_firefox.desktop;brave-browser.desktop;
-audio/x-vorbis+ogg=firefox_firefox.desktop;brave-browser.desktop;
-image/avif=brave-browser.desktop;
-model/gltf+json=firefox_firefox.desktop;brave-browser.desktop;
-video/ogg=brave-browser.desktop;
-video/webm=brave-browser.desktop;
-video/x-ogm+ogg=firefox_firefox.desktop;brave-browser.desktop;
-video/x-theora+ogg=firefox_firefox.desktop;brave-browser.desktop;
-application/appx=thunar.desktop;
-application/appxbundle=thunar.desktop;
-application/java-archive=thunar.desktop;
-application/ovf=thunar.desktop;
-application/vnd.apple.numbers=thunar.desktop;
-application/vnd.apple.pages=thunar.desktop;
-application/vnd.apple.keynote=thunar.desktop;
-application/vnd.android.package-archive=org.gnome.Nautilus.desktop;thunar.desktop;
-application/vnd.apple.pkpass=thunar.desktop;
-application/vnd.google-earth.kmz=thunar.desktop;
-application/vnd.ms-officetheme=thunar.desktop;
-application/vnd.ms-visio.stencil.main+xml=thunar.desktop;
-application/vnd.ms-visio.template.main+xml=thunar.desktop;
-application/x-7z-compressed=thunar.desktop;
-application/x-bzip2=thunar.desktop;
-application/x-bzip2-compressed-tar=thunar.desktop;
-application/x-compress=thunar.desktop;
-application/x-compressed-tar=thunar.desktop;
-application/x-gz-font-linux-psf=thunar.desktop;
-application/x-lzip=thunar.desktop;
-application/x-lzip-compressed-tar=thunar.desktop;
-application/x-tar=thunar.desktop;
-application/x-tarz=thunar.desktop;
-application/x-xar=thunar.desktop;
-application/x-xz=thunar.desktop;
-application/x-xz-compressed-tar=thunar.desktop;
-application/x-zip-compressed-fb2=thunar.desktop;
-application/x-zstd-compressed-tar=thunar.desktop;
-application/zip=thunar.desktop;
-application/epub+zip=org.gnome.Nautilus.desktop;thunar.desktop;
-application/gzip=thunar.desktop;' >$HOME/.config/mimeapps.list
-
-  echo '[global_config]
-[keybindings]
-  split_auto = <Primary>t
-  close_term = <Primary>w
-  copy = <Primary>c
-  paste = <Primary>v
-[profiles]
-  [[default]]
-    font = JetBrainsMono Nerd Font 12
-    foreground_color = "#ffffff"
-    scrollback_infinite = True
-    palette = "#000000:#aa0000:#00aa00:#aa5500:#0000aa:#aa00aa:#00aaaa:#aaaaaa:#555555:#ff5555:#55ff55:#ffff55:#5555ff:#ff55ff:#55ffff:#ffffff"
-    use_system_font = False
-[layouts]
-  [[default]]
-    [[[window0]]]
-      type = Window
-      parent = ""
-    [[[child1]]]
-      type = Terminal
-      parent = window0
-      profile = default
-[plugins]' >$HOME/.config/terminator/config
-
-  if in_list neovim_install "${installers[@]}" && [[ ${NEOVIM_NO_TOUCHY:-} != true && -f $HOME/.config/nvim/init.lua ]]; then
-    sed -i 's/vim\.g\.clipboard = "osc52" --for ssh/vim\.api\.nvim_set_option("clipboard", "unnamed") --for desktop linux/g' "$HOME/.config/nvim/init.lua"
-  fi
-}
-
 install_apt_utilities() {
   as_root apt-get install -y duf gdu dos2unix rclone zoxide htop net-tools tree lsd tmux fastfetch parallel shellcheck
 
@@ -2552,7 +2349,7 @@ check_component_selection() {
 
   local component
   for component in "${INSTALL_ONLY[@]}" "${INSTALL_NOT[@]}"; do
-    if [[ $PLATFORM == microos && ( $component == linux_desktop || $component == termux ) ]]; then
+    if [[ $PLATFORM == microos && $component == termux ]]; then
       log_red "Component '$component' is unavailable on MicroOS" >&2
       exit 1
     fi
@@ -2567,9 +2364,6 @@ check_component_selection() {
 # collected up front so MicroOS can stage them all in a single transaction.
 install_component() {
   local component=${1%_install}
-  if [[ $PLATFORM == microos && $component == linux_desktop ]]; then
-    return 0
-  fi
   if ((${#INSTALL_ONLY[@]})) && ! in_list "$component" "${INSTALL_ONLY[@]}"; then
     if [[ $PLATFORM != microos ]]; then
       echo "Skipping $component, not in INSTALL_ONLY"
@@ -2594,7 +2388,6 @@ for_each_component() {
   "$visit" node_install libatomic1 nodejs npm
   "$visit" neovim_install neovim ruby 'rubygem(neovim)' fd lua54 lua54-devel lua54-luarocks lua54-luasocket \
     gcc gcc-c++ make tree-sitter ripgrep
-  "$visit" linux_desktop_install
   "$visit" bitwarden_install
   "$visit" terraform_install
   "$visit" yq_install yq
@@ -2651,7 +2444,7 @@ custom_install() {
   # kubectl_alias "kubectl get deployments" kgd
 
   # if [[ $PLATFORM == debian ]]; then
-  #   as_root apt-get install -y sway foot
+  #   as_root apt-get install -y strace
   # fi
 }
 EOF

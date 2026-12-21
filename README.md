@@ -45,7 +45,6 @@ INSTALL_ONLY+=(
   # go
   # node  # Node.js and npm
   # neovim
-  # linux_desktop  # unavailable on MicroOS
   # bitwarden
   # terraform  # includes tflint
   # yq
@@ -86,20 +85,9 @@ custom_install() {
   ssh_alias server1 root@server.1.example.com
   kubectl_alias "kubectl get deployments" kgd  # Tab-completes like the full command
 
-  # This example uses Debian packages.
-  if [[ $PLATFORM != debian ]]; then
-    return 0
+  if [[ $PLATFORM == debian ]]; then
+    as_root apt-get install -y strace
   fi
-  as_root apt-get install -y sway foot
-  mkdir -p "$HOME/.config/sway"
-  echo 'default_border pixel 0
-for_window [app_id="foot"] floating disable
-exec bash -c "foot tmux || pkill sway && pkill sway"
-output * scale 1
-
-input * {
-    xkb_layout "de"
-}' >"$HOME/.config/sway/config"
 }
 ```
 
