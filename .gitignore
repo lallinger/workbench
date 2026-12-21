@@ -7,3 +7,5 @@ push.sh
 !./README.md
 !./setup.sh
 !setup-rpm.sh
+!/tests/
+!/tests/dependencies.sh

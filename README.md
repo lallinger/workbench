@@ -12,31 +12,38 @@ running `./setup.sh` again will check currently installed versions and updates i
 
 ## Customization
 
-Creating `$HOME/.workbench` allows you to add Device specific setup steps and to choose which components get installed. This file gets sourced in the main script, so you can use all functionality from the main script. Like in the main script, a failing command in it or in `custom_install` stops the run.
+If `~/.workbench` is missing, `setup.sh` asks whether to create it and open it in your editor (`VISUAL`, then `EDITOR`, then an available terminal editor). Save and close the editor to use your selection on the same run. Declining creation uses the defaults. Without an interactive terminal, setup creates the default file without prompting.
 
-Example:
+Setup also creates an empty `~/.secure_vars` if missing. Both new files have owner-only permissions (mode `600`). Existing files keep their contents. You can also run `./setup.sh --print-packages` to set up the files without installing anything.
 
-```
-#!/bin/bash
+Edit `~/.workbench` to choose components and add device-specific steps. Leave all names commented to install everything available, uncomment names to install only those components, or change `INSTALL_ONLY` to `INSTALL_NOT` to skip them. The script sources this file, so you can use its functions. A failing command in the file or in `custom_install` stops the run.
 
-# Use this if you have your own neovim setup, if not https://github.com/lallinger/neovim will be used,
-# which is derived from LazyVim with a ton of custom keybindings
-# I highly recommend tracking your neovim customizations in your own git repo, as the setup.sh script will reset $HOME/.config/nvim everytime it is run!
-export NEOVIM_SOURCE_GIT="https://github.com/your/neovim"
+Select required components even if their commands are already on `PATH`. For example, `kubectl_neat` needs `INSTALL_ONLY=(kubectl krew kubectl_neat)` on Debian and `INSTALL_ONLY=(kubectl kubectl_neat)` on MicroOS and Termux. If you exclude a dependency with `INSTALL_NOT`, exclude the components that require it too.
 
-# Add this if your neovim config should never be changed by the script: it then only gets cloned once, when $HOME/.config/nvim doesn't exist yet. If you aren't using Termux you are not missing out, as there just get some fixes applied for the Android environment
-#export NEOVIM_NO_TOUCHY=true
+Setup reports missing dependencies and exits before preparing packages or changing your shell profile. `--print-packages` checks MicroOS dependencies on any host. Put commands that need installed packages in `custom_install` because `~/.workbench` is sourced before package preparation.
 
-# Choose the components to install, all of them by default. Uncomment entries in at most one of the two lists below,
-# setup.sh aborts if both have entries. Component names are the setup.sh install functions without "_install".
-#   On Debian, kubectx, kubectl_neat, netshoot and virtctl need krew; kubecolor needs go.
-#   On Termux, kustomize, ccat, operator_sdk and neovim need go (built from source there).
-#   kubectx, kubecolor and virtctl need kubectl.
+`INSTALL_ONLY=(node)` installs Node.js and npm independently of Neovim. Neovim installs the Tree-sitter CLI directly. If your plugins or language servers use npm, include `node` in your selection too. Existing `~/.workbench` files can use the new name immediately.
 
-#INSTALL_NOT=(
-INSTALL_ONLY=(
+The Bitwarden component sources `~/.secure_vars` during setup and from `~/.bashrc`. Put private exports such as `BWS_ACCESS_TOKEN` there. Terraform only looks up the Bitwarden password when `bws` and the token are available.
+
+Use `ssh_alias NAME [USER@]HOST` inside `custom_install` to create SSH shortcuts. Rerun setup and open a new shell to apply additions, changes, or removals. If a name appears twice, the last definition wins.
+
+By default, the Neovim installer replaces `~/.config/nvim` with a clone of `https://github.com/lallinger/neovim.git`. Set `NEOVIM_SOURCE_GIT` to use your own repository or `NEOVIM_NO_TOUCHY=true` to preserve an existing configuration. Keep these settings at the top level of `~/.workbench` because Neovim installs before `custom_install` runs.
+
+Component dependencies:
+
+- `kubectx`, `kubectl_neat`, `netshoot`, `virtctl`, `kubecolor` and `krew` need `kubectl`. Termux skips `krew`.
+- On Debian, `kubectx`, `kubectl_neat`, `netshoot` and `virtctl` also need `krew`; `kubecolor` needs `go`.
+- On Termux, `kustomize`, `ccat`, `operator_sdk` and `neovim` need `go`.
+
+Example `~/.workbench`:
+
+```bash
+#INSTALL_NOT+=(
+INSTALL_ONLY+=(
   # miscelanious
   # go
+  # node  # Node.js and npm
   # neovim
   # linux_desktop  # unavailable on MicroOS
   # bitwarden
@@ -70,13 +77,21 @@ INSTALL_ONLY=(
   # vault
 )
 
-function custom_install() {
+# export NEOVIM_SOURCE_GIT="https://github.com/your/neovim"
+# export NEOVIM_NO_TOUCHY=true  # Keep existing ~/.config/nvim
+
+# WORKBENCH_RPMS=(strace)  # MicroOS only
+
+custom_install() {
+  ssh_alias server1 root@server.1.example.com
+  kubectl_alias "kubectl get deployments" kgd  # Tab-completes like the full command
+
   # This example uses Debian packages.
   if [[ $PLATFORM != debian ]]; then
     return 0
   fi
   as_root apt-get install -y sway foot
-  mkdir -p $HOME/.config/sway
+  mkdir -p "$HOME/.config/sway"
   echo 'default_border pixel 0
 for_window [app_id="foot"] floating disable
 exec bash -c "foot tmux || pkill sway && pkill sway"
@@ -84,13 +99,7 @@ output * scale 1
 
 input * {
     xkb_layout "de"
-}' >$HOME/.config/sway/config
-
-  add_to_profile ssh 'alias server="ssh me@example.com"'
-
-  # kubectl alias with tab completion of the full command: "kgd <TAB>" completes like "kubectl get deployments <TAB>".
-  # Also replaces built-in aliases like kgp ("kubectl get pods"), when given the same name
-  kubectl_alias "kubectl get deployments" kgd
+}' >"$HOME/.config/sway/config"
 }
 ```
 
@@ -100,12 +109,7 @@ Run `./setup.sh` as your normal user. If any required RPMs are missing, the scri
 
 MicroOS manages system updates. The script uses distribution packages where available and installs upstream tools in your home directory without adding vendor repositories. It leaves Docker service management to you.
 
-Example `~/.workbench`:
-
-```bash
-INSTALL_ONLY=(kubectl helm k9s)
-WORKBENCH_RPMS=(strace)  # additional packages to stage before custom_install
-```
+For additional RPMs, set `WORKBENCH_RPMS` at the top level of `~/.workbench`, for example `WORKBENCH_RPMS=(strace)`. MicroOS stages these packages before `custom_install` runs.
 
 Run `./setup.sh --print-packages` on any supported platform to list the selected MicroOS RPMs, including base requirements and `WORKBENCH_RPMS`. This reads `~/.workbench` and exits before staging packages, configuring your shell or calling `custom_install`.
 

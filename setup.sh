@@ -149,6 +149,19 @@ add_to_profile() {
   rm -f "$tmp"
 }
 
+# Collect aliases until finish so ~/.workbench can declare them before validation.
+# Usage: ssh_alias server1 root@server.1.example.com
+declare -A _ssh_aliases=()
+ssh_alias() {
+  local name=${1:-} destination=${2:-}
+  if [[ $# != 2 || ! $name =~ ^[[:alnum:]_][[:alnum:]_.-]*$ ||
+        ! $destination =~ ^([[:alnum:]_][[:alnum:]_.-]*@)?[[:alnum:]_:][[:alnum:]_.:%-]*$ ]]; then
+    log_red "Usage: ssh_alias NAME [USER@]HOST (example: ssh_alias server1 root@server.1.example.com)" >&2
+    return 1
+  fi
+  _ssh_aliases[$name]="alias $name='ssh $destination'"
+}
+
 function proxy() {
   $_CURL google.de || log_red "Proxy needed? set HTTP_PROXY"
   sleep 5
@@ -200,6 +213,18 @@ detect_platform() {
     if (( EUID != 0 )); then
       USE_SUDO=sudo
     fi
+  else
+    # Keep these available to ~/.workbench before package preparation.
+    if (( EUID != 0 )) && command -v sudo >/dev/null; then
+      USE_SUDO=sudo
+    fi
+    export TZ=Europe/Berlin DEBIAN_FRONTEND=noninteractive
+    if [[ $PLATFORM == termux ]]; then
+      BIN_PATH=$PREFIX/bin
+      export PROOT_BIN_PATH=$PREFIX/libexec/workbench
+      export PROOT_DNS_CERTS="proot -b $PREFIX/etc/resolv.conf:/etc/resolv.conf -b $PREFIX/etc/tls/cert.pem:/etc/ssl/certs/ca-certificates.crt"
+      export PATH=$PATH:$BIN_PATH
+    fi
   fi
 }
 
@@ -235,15 +260,13 @@ function prepare() {
     export PATH="$BIN_PATH:$PATH"
     add_to_profile workbench_path "export PATH=\"\$HOME/.local/bin:\$PATH\""
   else
-    if (( EUID != 0 )) && command -v sudo >/dev/null && sudo -v; then
-      USE_SUDO=sudo
+    if [[ -n $USE_SUDO ]] && ! sudo -v; then
+      USE_SUDO=
     fi
     if [[ "$TERMUX" == "true" ]]; then
       termux_install
     fi
 
-    export TZ=Europe/Berlin
-    export DEBIAN_FRONTEND=noninteractive
     as_root apt-get update
     as_root apt-get install -y curl wget git bash-completion jq unzip # unzip: terraform, vault and bitwarden ship as zip
     as_root apt-get upgrade -y --with-new-pkgs                        # what "apt upgrade" does: may install new dependencies
@@ -263,6 +286,7 @@ fi"
 }
 
 function terraform_install() {
+  begin_install || return 0
   log_red "Installing terraform"
 
   VERSION=$(gh_latest hashicorp/terraform)
@@ -282,16 +306,11 @@ function terraform_install() {
   terraform -install-autocomplete || echo "probably already added terraform autoinstall"
 
   local terraform_bin=$BIN_PATH/terraform home_exports="export TF_VAR_home=$HOME"
-  local password_export="export PASSWORD=\$(bws secret list | yq e '.[] | select(.key == \"password\") | .value')
-export TF_VAR_password=\$PASSWORD"
   if [[ "$TERMUX" == "true" ]]; then
     home_exports+="
 export TF_VAR_prefix=$PREFIX"
   elif [[ $PLATFORM == microos ]]; then
     terraform_bin=$(command -v terraform)
-    password_export="if [[ -n \${BWS_ACCESS_TOKEN:-} ]] && command -v bws >/dev/null && command -v yq >/dev/null; then
-$password_export
-fi"
   fi
   add_to_profile terraform "complete -C $terraform_bin tf
 complete -C $terraform_bin terraform"'
@@ -302,7 +321,10 @@ alias tfa="terraform apply"
 alias tfaa="terraform apply -auto-approve"
 alias tfd="terraform destroy"
 alias tfda="terraform destroy -auto-approve"'"
-$password_export
+if [[ -n \${BWS_ACCESS_TOKEN:-} ]] && command -v bws >/dev/null; then
+  export PASSWORD=\$(bws secret list | jq -r '.[] | select(.key == \"password\") | .value')
+  export TF_VAR_password=\$PASSWORD
+fi
 export TF_VAR_bitwarden_access_token=\$BWS_ACCESS_TOKEN
 $home_exports
 export TF_VAR_portainer_endpoint=\$TF_VAR_portainer_endpoint" # -> set via .secure_vars
@@ -354,6 +376,7 @@ download_kustomize() {
 }
 
 function kustomize_install() {
+  begin_install termux:go || return 0
   setup_cli kustomize download_kustomize
   add_to_profile kustomize 'source'" $COMPLETION_FOLDER/kustomize"'
 alias touchk="touch kustomization.yaml && (kustomize edit remove resource \$(yq '"'.resources[]'"' kustomization.yaml) 2> /dev/null || \:) && kustomize edit add resource *.yaml && kustomize edit add resource */ 2>/dev/null || \:"'
@@ -361,6 +384,7 @@ alias touchk="touch kustomization.yaml && (kustomize edit remove resource \$(yq 
 }
 
 function helm_install() {
+  begin_install || return 0
   log_red "Installing helm"
 
   if [[ "$TERMUX" == "true" ]]; then
@@ -403,6 +427,7 @@ complete -o default -F __start_kubectl $name" >>"$aliases"
 }
 
 function kubectl_install() {
+  begin_install || return 0
   log_red "Installing kubectl"
 
   if [[ "$TERMUX" == "true" ]]; then
@@ -467,6 +492,7 @@ EOF
 }
 
 function oc_install() {
+  begin_install || return 0
   log_red "Installing oc"
 
   if [[ "$TERMUX" == "true" ]]; then
@@ -505,6 +531,7 @@ alias o=oc"
 }
 
 function krew_install() {
+  begin_install debian:kubectl microos:kubectl || return 0
   log_red "Installing krew"
 
   if [[ "$TERMUX" == "true" ]]; then
@@ -547,6 +574,7 @@ kubectl_plugin() {
 }
 
 function kubectx_install() {
+  begin_install kubectl debian:krew || return 0
   log_red "Installing kubectx"
 
   if [[ $PLATFORM == microos ]]; then
@@ -572,6 +600,7 @@ alias kns="kubens"'
 }
 
 function netshoot_install() {
+  begin_install kubectl debian:krew || return 0
   log_red "Installing netshoot"
 
   if command -v netshoot >/dev/null 2>&1; then
@@ -598,6 +627,7 @@ source $COMPLETION_FOLDER/netshoot"
 }
 
 function k9s_install() {
+  begin_install || return 0
   log_red "Installing k9s"
 
   if [[ "$TERMUX" == "true" ]]; then
@@ -669,6 +699,7 @@ alias kd=k9s"
 }
 
 function go_install() {
+  begin_install || return 0
   log_red "Installing go"
 
   export GO_HOME=$HOME/go
@@ -711,6 +742,7 @@ function go_install() {
 }
 
 function kubecolor_install() {
+  begin_install kubectl debian:go || return 0
   log_red "Installing kubecolor"
 
   if [[ "$TERMUX" == "true" ]]; then
@@ -726,6 +758,7 @@ complete -F __start_kubectl kubecolor"
 }
 
 function docker_install() {
+  begin_install || return 0
   log_red "Installing docker"
 
   if [[ "$TERMUX" == "true" ]]; then
@@ -774,6 +807,7 @@ complete -F __start_docker docker"
 }
 
 function kubectl_neat_install() {
+  begin_install kubectl debian:krew || return 0
   log_red "Installing kubectl-neat"
 
   if [[ "$TERMUX" == "true" ]]; then
@@ -814,6 +848,7 @@ download_kyverno() {
 }
 
 function kyverno_install() {
+  begin_install || return 0
   setup_cli kyverno download_kyverno
   add_to_profile kyverno "source $COMPLETION_FOLDER/kyverno"
   kyverno version
@@ -833,12 +868,14 @@ download_istioctl() {
 }
 
 function istioctl_install() {
+  begin_install || return 0
   setup_cli istioctl download_istioctl
   add_to_profile istioctl "source $COMPLETION_FOLDER/istioctl"
   istioctl version --remote=false
 }
 
 function silo_install() {
+  begin_install || return 0
   log_red "Installing silo"
 
   # Silo: MinIO fork by Pigsty. Only its S3 client (pgsty/mc), shipped as mcli. mc is a shell alias (profile below) instead of
@@ -883,12 +920,14 @@ download_yq() {
 }
 
 function yq_install() {
+  begin_install || return 0
   setup_cli yq download_yq
   add_to_profile yq "source $COMPLETION_FOLDER/yq"
   yq --version
 }
 
 function ccat_install() {
+  begin_install termux:go || return 0
   log_red "Installing ccat"
 
   VERSION=$(gh_latest batmac/ccat)
@@ -938,6 +977,7 @@ download_talosctl() {
 }
 
 function talosctl_install() {
+  begin_install || return 0
   setup_cli talosctl download_talosctl
   add_to_profile talosctl "source $COMPLETION_FOLDER/talosctl
 alias tctl=talosctl"
@@ -945,6 +985,7 @@ alias tctl=talosctl"
 }
 
 function python_install() {
+  begin_install || return 0
   log_red "Installing python"
   if [[ "$TERMUX" == "true" ]]; then
     apt install -y python
@@ -960,6 +1001,7 @@ function python_install() {
 }
 
 function speedtest_install() {
+  begin_install || return 0
   log_red "Installing speedtest"
 
   add_to_profile speedtest 'alias speedtest="wget -O /dev/null https://proof.ovh.net/files/10Gb.dat"
@@ -990,6 +1032,7 @@ download_operator_sdk() {
 }
 
 function operator_sdk_install() {
+  begin_install termux:go || return 0
   setup_cli operator-sdk download_operator_sdk
   add_to_profile operator_sdk "source $COMPLETION_FOLDER/operator-sdk"
   operator-sdk version
@@ -1009,6 +1052,7 @@ download_argocd() {
 }
 
 function argocd_install() {
+  begin_install || return 0
   setup_cli argocd download_argocd
   add_to_profile argocd "source $COMPLETION_FOLDER/argocd"
   argocd version --client
@@ -1033,6 +1077,7 @@ download_virtctl() {
 }
 
 function virtctl_install() {
+  begin_install kubectl debian:krew || return 0
   log_red "Installing virtctl"
   if [[ $PLATFORM == microos ]]; then
     kubectl_plugin virt /usr/bin/virtctl
@@ -1048,18 +1093,15 @@ complete -F __start_virtctl vc"
   virtctl version --client
 }
 
-function neovim_install() {
-  log_red "Installing neovim"
+function node_install() {
+  begin_install || return 0
+  log_red "Installing Node.js and npm"
 
-  if [[ "$TERMUX" == "true" ]]; then
+  if [[ $PLATFORM == termux ]]; then
+    # npm depends on either nodejs or nodejs-lts, preserving the user's choice.
     apt install -y npm
-    # stylua packaged instead of cargo install: that compiled it, with a rust toolchain (~600 MB) installed just for it
-    apt install -y ruby neovim lua54 luarocks lua-language-server stylua
-    go install github.com/hashicorp/terraform-ls@latest
   elif [[ $PLATFORM == debian ]]; then
-    # libatomic1: needed by the official node binaries; build-essential: make/gcc for the luarocks + luasocket
-    # builds below. Both used to come along with apt's npm.
-    as_root apt-get -y install ruby-full fd-find lua5.4 liblua5.4-0 liblua5.4-dev build-essential libatomic1
+    as_root apt-get -y install libatomic1 # needed by the official Node.js binaries
 
     # node comes from n, not from apt's npm: that one pulls in ~540 packages (~750 MB) whose node n shadows anyway.
     # Bootstrap n directly when it's missing; afterwards npm keeps it updated.
@@ -1069,15 +1111,46 @@ function neovim_install() {
 
     if [ -n "$http_proxy" ]; then
       echo using proxy for npm
-      npm config set proxy $http_proxy
-      npm config set https-proxy $http_proxy
+      npm config set proxy "$http_proxy"
+      npm config set https-proxy "$http_proxy"
     fi
 
     as_root npm install -g n
     as_root n lts
+  fi
+  node --version
+  npm --version
+}
 
-    as_root npm config set allow-scripts=tree-sitter-cli --location=user
-    as_root npm install -g tree-sitter-cli
+# Fetch the same binary as the tree-sitter-cli npm installer, so Neovim can
+# install without Node.js or a global npm install-script exception.
+download_tree_sitter() {
+  local version tmpdir arch=${PKG_ARCH/amd64/x64}
+  version=$(gh_latest tree-sitter/tree-sitter)
+  if [[ $(installed_version tree-sitter --version) == "$version" ]]; then
+    echo "tree-sitter $version already installed, skipping download"
+    return 0
+  fi
+  tmpdir=$(mktemp -d)
+  $_WGET "https://github.com/tree-sitter/tree-sitter/releases/download/v$version/tree-sitter-linux-$arch.gz" -O "$tmpdir/tree-sitter.gz"
+  gzip -d "$tmpdir/tree-sitter.gz"
+  chmod 755 "$tmpdir/tree-sitter"
+  install_linux_bin "$tmpdir/tree-sitter" tree-sitter
+  rm -rf "$tmpdir"
+}
+
+function neovim_install() {
+  begin_install termux:go || return 0
+  log_red "Installing neovim"
+
+  if [[ "$TERMUX" == "true" ]]; then
+    # stylua packaged instead of cargo install: that compiled it, with a rust toolchain (~600 MB) installed just for it
+    apt install -y ruby neovim lua54 luarocks lua-language-server stylua tree-sitter
+    go install github.com/hashicorp/terraform-ls@latest
+  elif [[ $PLATFORM == debian ]]; then
+    # build-essential provides make and gcc for LuaRocks and LuaSocket.
+    as_root apt-get -y install ruby-full fd-find lua5.4 liblua5.4-0 liblua5.4-dev build-essential
+    download_tree_sitter
 
     # tarball instead of AppImage: AppImages need FUSE, which containers and minimal hosts don't have.
     # Checks /opt/nvim explicitly so an old AppImage in $BIN_PATH gets replaced too.
@@ -1256,6 +1329,7 @@ vim.opt.clipboard = "unnamedplus"'
 }
 
 function antigravity_install() {
+  begin_install || return 0
   log_red "Installing antigravity"
 
   # native installer puts the binary in ~/.local/bin and self-updates; must not run with sudo.
@@ -1284,6 +1358,7 @@ function antigravity_install() {
 }
 
 function codex_install() {
+  begin_install || return 0
   log_red "Installing codex"
 
   if [[ "$TERMUX" == "true" ]]; then
@@ -1314,6 +1389,7 @@ alias co=codex'
 }
 
 function opencode_install() {
+  begin_install || return 0
   log_red "Installing opencode"
 
   if [[ "$TERMUX" == "true" ]]; then
@@ -1861,6 +1937,7 @@ alias oco=opencode'
 }
 
 function claude_install() {
+  begin_install || return 0
   log_red "Installing claude"
 
   local profile='alias cl=claude'
@@ -1915,6 +1992,7 @@ $profile"
 }
 
 function vault_install() {
+  begin_install || return 0
   log_red "Installing vault"
 
   VERSION=$(gh_latest hashicorp/vault)
@@ -1948,6 +2026,7 @@ function vault_install() {
 }
 
 function bitwarden_install() {
+  begin_install || return 0
   log_red "Installing bitwarden"
 
   # repo also releases the SDKs (python-v*, ...) -> only consider bws-vX.Y.Z tags
@@ -1976,7 +2055,6 @@ function bitwarden_install() {
   add_to_profile bitwarden "source $COMPLETION_FOLDER/bitwarden
 source $HOME/.secure_vars"
 
-  touch "$HOME/.secure_vars"
   chmod 600 "$HOME/.secure_vars"
   source "$HOME/.secure_vars"
   log_red "Set BWS_ACCESS_TOKEN in $HOME/.secure_vars"
@@ -1984,6 +2062,7 @@ source $HOME/.secure_vars"
 }
 
 function linux_desktop_install() {
+  begin_install || return 0
   echo
   if systemctl is-enabled display-manager >/dev/null 2>&1; then
     log_red "Display manager enabled (GUI expected)"
@@ -1993,6 +2072,7 @@ function linux_desktop_install() {
   fi
 
   as_root apt-get install xfce4-settings thunar brave-browser terminator
+  mkdir -p "$HOME/.config/terminator"
   xdg-mime default thunar.desktop inode/directory application/x-gnome-saved-search
   echo '[Default Applications]
 text/html=brave-browser.desktop
@@ -2179,7 +2259,9 @@ application/gzip=thunar.desktop;' >$HOME/.config/mimeapps.list
       profile = default
 [plugins]' >$HOME/.config/terminator/config
 
-  sed -i 's/vim\.g\.clipboard = "osc52" --for ssh/vim\.api\.nvim_set_option\("clipboard", "unnamed"\) --for desktop linux/g' $HOME/.config/nvim/init.lua
+  if in_list neovim_install "${installers[@]}" && [[ ${NEOVIM_NO_TOUCHY:-} != true && -f $HOME/.config/nvim/init.lua ]]; then
+    sed -i 's/vim\.g\.clipboard = "osc52" --for ssh/vim\.api\.nvim_set_option("clipboard", "unnamed") --for desktop linux/g' "$HOME/.config/nvim/init.lua"
+  fi
 }
 
 install_apt_utilities() {
@@ -2206,6 +2288,7 @@ install_apt_utilities() {
 }
 
 function miscelanious_install() {
+  begin_install || return 0
   log_red "Installing miscelanious"
   export INPUTRC_LOCATION=/etc/inputrc
   if [[ $PLATFORM != microos ]]; then
@@ -2324,16 +2407,11 @@ function termux_install() {
   echo "cd $PREFIX" >$HOME/.prefix
   add_to_profile termux 'alias prefix="source $HOME/.prefix"
 export PROOT_DNS_CERTS="proot -b $PREFIX/etc/resolv.conf:/etc/resolv.conf -b $PREFIX/etc/tls/cert.pem:/etc/ssl/certs/ca-certificates.crt"'
-  export PROOT_DNS_CERTS="proot -b $PREFIX/etc/resolv.conf:/etc/resolv.conf -b $PREFIX/etc/tls/cert.pem:/etc/ssl/certs/ca-certificates.crt"
-
-  export BIN_PATH=$PREFIX/bin
   mkdir -p $BIN_PATH
   # The linux builds the proot wrappers (proot_wrapper) start. Under their own names: some programs use the name they
   # are started with, mcli even for its config dir (~/.<name>).
-  export PROOT_BIN_PATH=$PREFIX/libexec/workbench
   mkdir -p $PROOT_BIN_PATH
   add_to_profile path 'export PATH=$PATH:'"$BIN_PATH"
-  export PATH=$PATH:$BIN_PATH
 
   cat termux.properties | grep terminal-transcript-rows || echo "terminal-transcript-rows = 100000" >>termux.properties
 
@@ -2376,8 +2454,12 @@ function finish() {
   # inside it, so its errors went unnoticed
   if declare -F custom_install >/dev/null; then
     custom_install
-  else
+  elif ((${#_ssh_aliases[@]} == 0)); then
     echo "no customization active"
+  fi
+  # Replace the whole block so removing a server from ~/.workbench removes its alias too.
+  if ((${#_ssh_aliases[@]})) || grep -qxF '#workbench_ssh_aliases' "$_bashrc"; then
+    add_to_profile workbench_ssh_aliases "$(printf '%s\n' "${_ssh_aliases[@]}" | LC_ALL=C sort)"
   fi
   # written by kubectl_install: missing if kubectl got deselected and was never installed before
   if [[ -f $HOME/.kubectl_aliases ]]; then
@@ -2413,7 +2495,7 @@ function cleanup_caches() {
 # Component selection, set in $HOME/.workbench: INSTALL_ONLY=(...) installs just the listed components,
 # INSTALL_NOT=(...) all but those. Both empty/unset: everything gets installed.
 # A component is named after its install function without "_install" (kubectl_neat_install -> kubectl_neat),
-# so a new install function only has to be called via install_component to be selectable.
+# Each selectable installer must start with "begin_install [dependencies...] || return 0".
 
 # usage: in_list go "${INSTALL_ONLY[@]}"
 in_list() {
@@ -2425,6 +2507,39 @@ in_list() {
     fi
   done
   return 1
+}
+
+# First pass: validate the whole selection and stop each installer before it
+# changes anything. Second pass: let it run. A platform:component requirement
+# applies only on that platform. Both passes use the same installer queue.
+begin_install() {
+  if [[ ${checking_dependencies:-} != true ]]; then
+    return 0
+  fi
+
+  local component=${FUNCNAME[1]%_install} requirement dependency
+  for requirement in "$@"; do
+    if [[ $requirement == *:* && ${requirement%%:*} != "$PLATFORM" ]]; then
+      continue
+    fi
+    dependency=${requirement#*:}
+    if ! in_list "${dependency}_install" "${installers[@]}"; then
+      log_red "$component requires $dependency on $PLATFORM" >&2
+      missing_dependencies=true
+    fi
+  done
+  return 1
+}
+
+check_dependencies() {
+  local installer checking_dependencies=true missing_dependencies=false
+  for installer in "${installers[@]}"; do
+    "$installer"
+  done
+  if [[ $missing_dependencies == true ]]; then
+    log_red "Fix $HOME/.workbench: include the required components in INSTALL_ONLY or remove them from INSTALL_NOT." >&2
+    exit 1
+  fi
 }
 
 # Runs after $HOME/.workbench got sourced and before anything gets installed. Unknown names abort instead of being
@@ -2452,6 +2567,9 @@ check_component_selection() {
 # collected up front so MicroOS can stage them all in a single transaction.
 install_component() {
   local component=${1%_install}
+  if [[ $PLATFORM == microos && $component == linux_desktop ]]; then
+    return 0
+  fi
   if ((${#INSTALL_ONLY[@]})) && ! in_list "$component" "${INSTALL_ONLY[@]}"; then
     if [[ $PLATFORM != microos ]]; then
       echo "Skipping $component, not in INSTALL_ONLY"
@@ -2467,49 +2585,139 @@ install_component() {
   fi
 }
 
+# Keep the ~/.workbench template and the installation order in sync.
+for_each_component() {
+  local visit=$1
+  "$visit" miscelanious_install duf gdu dos2unix rclone zoxide htop net-tools net-tools-deprecated \
+    tree lsd tmux fastfetch gnu_parallel ShellCheck iotop bind-utils sqlite3 apache2-utils ncurses-utils
+  "$visit" go_install go
+  "$visit" node_install libatomic1 nodejs npm
+  "$visit" neovim_install neovim ruby 'rubygem(neovim)' fd lua54 lua54-devel lua54-luarocks lua54-luasocket \
+    gcc gcc-c++ make tree-sitter ripgrep
+  "$visit" linux_desktop_install
+  "$visit" bitwarden_install
+  "$visit" terraform_install
+  "$visit" yq_install yq
+  "$visit" kustomize_install kustomize
+  "$visit" helm_install helm
+  "$visit" kubectl_install kubernetes-client
+  # The oc RPM conflicts with kubernetes-client and kubecolor's required provider.
+  "$visit" oc_install
+  "$visit" krew_install
+  "$visit" kubectx_install kubectx kubens
+  "$visit" netshoot_install
+  "$visit" k9s_install k9s
+  "$visit" kubecolor_install kubecolor
+  "$visit" docker_install docker docker-buildx
+  "$visit" kubectl_neat_install kubectl-neat
+  "$visit" istioctl_install istioctl
+  "$visit" kyverno_install kyverno
+  "$visit" silo_install
+  "$visit" ccat_install
+  "$visit" talosctl_install talosctl
+  "$visit" python_install python3 python3-pip python3-setuptools python3-pipx
+  "$visit" speedtest_install
+  "$visit" operator_sdk_install operator-sdk
+  "$visit" argocd_install argocd-cli
+  "$visit" virtctl_install kubevirt-virtctl
+  "$visit" antigravity_install
+  "$visit" codex_install openai-codex
+  "$visit" opencode_install opencode
+  "$visit" claude_install
+  "$visit" vault_install
+}
+
+print_component() {
+  printf '  # %s\n' "${1%_install}"
+}
+
+workbench_template() {
+  cat <<'EOF'
+#INSTALL_NOT+=(
+INSTALL_ONLY+=(
+EOF
+  for_each_component print_component
+  cat <<'EOF'
+)
+
+# export NEOVIM_SOURCE_GIT="https://github.com/your/neovim"
+# export NEOVIM_NO_TOUCHY=true  # Keep existing ~/.config/nvim
+
+# WORKBENCH_RPMS=(strace)  # MicroOS only
+
+custom_install() {
+  :
+  # ssh_alias server1 root@server.1.example.com
+  # kubectl_alias "kubectl get deployments" kgd
+
+  # if [[ $PLATFORM == debian ]]; then
+  #   as_root apt-get install -y sway foot
+  # fi
+}
+EOF
+}
+
+confirm() {
+  local answer
+  while true; do
+    read -r -p "$1 [Y/n] (default: y) " answer || exit 1
+    case ${answer,,} in
+      ''|y|yes) return 0 ;;
+      n|no) return 1 ;;
+    esac
+  done
+}
+
+edit_workbench() {
+  local candidate preferred=${VISUAL:-${EDITOR:-}}
+  local -a editor
+  if [[ -x $preferred && -f $preferred ]]; then
+    editor=("$preferred")
+  elif [[ -n $preferred ]]; then
+    # Allow editor arguments such as "code --wait".
+    read -ra editor <<<"$preferred"
+  else
+    for candidate in editor nano nvim vim vi; do
+      if command -v "$candidate" >/dev/null; then
+        editor=("$candidate")
+        break
+      fi
+    done
+  fi
+  if ((${#editor[@]})); then
+    "${editor[@]}" "$HOME/.workbench" >&2
+  else
+    read -r -p "No editor found. Edit $HOME/.workbench in another terminal, then press Enter to continue. "
+  fi
+}
+
+init_config() (
+  umask 077
+  set -o noclobber
+  if [[ ! -e $HOME/.secure_vars && ! -L $HOME/.secure_vars ]]; then
+    : >"$HOME/.secure_vars"
+  fi
+  if [[ -e $HOME/.workbench || -L $HOME/.workbench ]]; then
+    return 0
+  fi
+
+  # Unattended runs (including Docker builds) use the default selection.
+  if [[ -t 0 ]] && ! confirm "Create $HOME/.workbench to choose components? Skipping uses all defaults."; then
+    return 0
+  fi
+  workbench_template >"$HOME/.workbench"
+  if [[ -t 0 ]] && confirm "Edit $HOME/.workbench before continuing?"; then
+    edit_workbench
+  fi
+)
+
 install_tools() {
-  local installer
+  local installer checking_dependencies=false
   local -a installers=()
   local -a packages=(curl wget git-core openssh-clients bash-completion jq unzip tar gzip ca-certificates-mozilla gawk findutils)
   check_component_selection
-  install_component miscelanious_install duf gdu dos2unix rclone zoxide htop net-tools net-tools-deprecated \
-    tree lsd tmux fastfetch gnu_parallel ShellCheck iotop bind-utils sqlite3 apache2-utils ncurses-utils
-  install_component go_install go
-  install_component neovim_install neovim ruby 'rubygem(neovim)' fd lua54 lua54-devel lua54-luarocks lua54-luasocket \
-    gcc gcc-c++ make libatomic1 nodejs npm tree-sitter ripgrep
-  if [[ $PLATFORM != microos ]]; then
-    install_component linux_desktop_install
-  fi
-  install_component bitwarden_install
-  install_component terraform_install
-  install_component yq_install yq
-  install_component kustomize_install kustomize
-  install_component helm_install helm
-  install_component kubectl_install kubernetes-client
-  # The oc RPM conflicts with kubernetes-client and kubecolor's required provider.
-  install_component oc_install
-  install_component krew_install
-  install_component kubectx_install kubectx kubens
-  install_component netshoot_install
-  install_component k9s_install k9s
-  install_component kubecolor_install kubecolor
-  install_component docker_install docker docker-buildx
-  install_component kubectl_neat_install kubectl-neat
-  install_component istioctl_install istioctl
-  install_component kyverno_install kyverno
-  install_component silo_install
-  install_component ccat_install
-  install_component talosctl_install talosctl
-  install_component python_install python3 python3-pip python3-setuptools python3-pipx
-  install_component speedtest_install
-  install_component operator_sdk_install operator-sdk
-  install_component argocd_install argocd-cli
-  install_component virtctl_install kubevirt-virtctl
-  install_component antigravity_install
-  install_component codex_install openai-codex
-  install_component opencode_install opencode
-  install_component claude_install
-  install_component vault_install
+  for_each_component install_component
+  check_dependencies
 
   if [[ $PLATFORM == microos ]]; then
     packages+=("${WORKBENCH_RPMS[@]}")
@@ -2518,8 +2726,8 @@ install_tools() {
       return
     fi
     stage_packages "${packages[@]}"
-    prepare
   fi
+  prepare
   for installer in "${installers[@]}"; do
     "$installer"
   done
@@ -2536,19 +2744,13 @@ if (( $# > 1 )) || [[ $# == 1 && $1 != --print-packages ]]; then
 fi
 
 detect_platform "$@"
-# Existing Debian and Termux customizations can depend on prepare (e.g. proot).
-# MicroOS must read the selection before staging packages or touching the profile.
-if [[ $PLATFORM != microos ]]; then
-  prepare
-fi
+init_config
 
 # Sourced here at top level: inside a function, a "declare" in it would create variables local to that function
 # (declare -a INSTALL_ONLY=(...) silently installed everything). And not as "source ... || echo ...": that disables
 # set -e for the whole file, so failing commands in it went unnoticed.
 if [[ -f $HOME/.workbench ]]; then
   source "$HOME/.workbench"
-elif [[ $PLATFORM != microos ]]; then
-  echo "no customization found"
 fi
 
 install_tools "$@"
