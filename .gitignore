@@ -8,4 +8,6 @@ push.sh
 !./setup.sh
 !setup-rpm.sh
 !/tests/
+!/tests/agents.sh
+!/tests/aliases.sh
 !/tests/dependencies.sh

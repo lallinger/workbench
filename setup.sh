@@ -100,7 +100,7 @@ install_linux_bin() {
 write_completion() {
   local name=$1 tmp
   shift
-  if (( $# == 0 )); then
+  if (($# == 0)); then
     set -- "$name" completion bash
   fi
   tmp=$(mktemp "$COMPLETION_FOLDER/.$name.XXXXXXXX")
@@ -155,11 +155,56 @@ declare -A _ssh_aliases=()
 ssh_alias() {
   local name=${1:-} destination=${2:-}
   if [[ $# != 2 || ! $name =~ ^[[:alnum:]_][[:alnum:]_.-]*$ ||
-        ! $destination =~ ^([[:alnum:]_][[:alnum:]_.-]*@)?[[:alnum:]_:][[:alnum:]_.:%-]*$ ]]; then
+    ! $destination =~ ^([[:alnum:]_][[:alnum:]_.-]*@)?[[:alnum:]_:][[:alnum:]_.:%-]*$ ]]; then
     log_red "Usage: ssh_alias NAME [USER@]HOST (example: ssh_alias server1 root@server.1.example.com)" >&2
     return 1
   fi
   _ssh_aliases[$name]="alias $name='ssh $destination'"
+}
+
+# An empty command aliases the tool itself. Keep each definition on one line.
+_validate_cli_alias() {
+  local tool=$1 name=${2:-} command=${3:-}
+  if [[ $# != 3 || ! $name =~ ^[[:alnum:]_][[:alnum:]_-]*$ ||
+    $command == "$tool" || $command == "$tool "* || $command == *$'\n'* ]]; then
+    log_red "Usage: ${tool}_alias NAME COMMAND (omit the leading $tool, quote multi-word commands)" >&2
+    return 1
+  fi
+}
+
+# Usage: git_alias gd diff; git_alias gds "diff --staged"
+declare -A _git_aliases=()
+git_alias() {
+  _validate_cli_alias git "$@" || return 1
+  local command="git${2:+ $2}"
+  _git_aliases[$1]="alias $1=${command@Q}"
+}
+
+git_alias_profile() {
+  ((${#_git_aliases[@]})) || return 0
+  printf '%s\n' "${_git_aliases[@]}" | LC_ALL=C sort
+  cat <<'EOF'
+# bash-completion normally loads Git on the first Tab after typing "git".
+if ! declare -F __git_complete >/dev/null; then
+  if declare -F _comp_load >/dev/null; then
+    _comp_load git || :
+  elif declare -F __load_completion >/dev/null; then
+    __load_completion git || :
+  fi
+fi
+if declare -F __git_complete >/dev/null; then
+  # Git's completion wrapper supplies words, cword and prev. Include any fixed flags.
+  __workbench_git_alias() {
+    local -a expansion
+    read -ra expansion <<<"${BASH_ALIASES[${words[0]}]}"
+    words=("${expansion[@]}" "${words[@]:1}")
+    cword=$((cword + ${#expansion[@]} - 1))
+    prev=${words[cword-1]}
+    __git_main
+  }
+EOF
+  printf '  __git_complete %s __workbench_git_alias\n' "${!_git_aliases[@]}" | LC_ALL=C sort
+  echo 'fi'
 }
 
 function proxy() {
@@ -186,9 +231,11 @@ Acquire::https::Proxy \"$HTTP_PROXY\";" | $USE_SUDO tee /etc/apt/apt.conf
 detect_platform() {
   OS_ARCH=$(uname -m)
   case $OS_ARCH in
-    x86_64) PKG_ARCH=amd64 ;;
-    aarch64) PKG_ARCH=arm64 ;;
-    *) log_red "Unsupported architecture: $OS_ARCH" >&2; return 1 ;;
+  x86_64) PKG_ARCH=amd64 ;;
+  aarch64) PKG_ARCH=arm64 ;;
+  *)
+    log_red "Unsupported architecture: $OS_ARCH" >&2; return 1
+    ;;
   esac
   export OS_ARCH PKG_ARCH
 
@@ -210,12 +257,12 @@ detect_platform() {
   export PLATFORM
   if [[ $PLATFORM == microos ]]; then
     BIN_PATH="$HOME/.local/bin"
-    if (( EUID != 0 )); then
+    if ((EUID != 0)); then
       USE_SUDO=sudo
     fi
   else
     # Keep these available to ~/.workbench before package preparation.
-    if (( EUID != 0 )) && command -v sudo >/dev/null; then
+    if ((EUID != 0)) && command -v sudo >/dev/null; then
       USE_SUDO=sudo
     fi
     export TZ=Europe/Berlin DEBIAN_FRONTEND=noninteractive
@@ -408,13 +455,10 @@ function helm_install() {
 # Writes the alias and its completion to $HOME/.kubectl_aliases (created by kubectl_install), the kubectl completion
 # expands the alias itself (__kubectl_expand_alias). Defining an alias again replaces it, so this can also be used in
 # custom_install of $HOME/.workbench, to add own aliases or to change the built-in ones.
-# usage: kubectl_alias "kubectl get pods" kgp
+# usage: kubectl_alias kgp "get pod"
 kubectl_alias() {
-  local command=$1 name=$2 aliases=$HOME/.kubectl_aliases
-  if [[ "$command" != kubectl && "$command" != "kubectl "* || ! "$name" =~ ^[[:alnum:]_-]+$ ]]; then
-    log_red "kubectl_alias: invalid alias '$name' for '$command', usage: kubectl_alias \"kubectl get pods\" kgp" >&2
-    return 1
-  fi
+  _validate_cli_alias kubectl "$@" || return 1
+  local name=$1 command="kubectl${2:+ $2}" aliases=$HOME/.kubectl_aliases
   if [[ ! -f "$aliases" ]]; then
     log_red "kubectl_alias: skipping $name, kubectl is not installed ($aliases missing)" >&2
     return 0
@@ -422,7 +466,7 @@ kubectl_alias() {
 
   sed -i "/^alias $name=/d;/^complete .* $name\$/d" "$aliases"
   # -o default like kubectl's own registration: falls back to file names when kubectl has no suggestions
-  echo "alias $name=\"$command\"
+  echo "alias $name=${command@Q}
 complete -o default -F __start_kubectl $name" >>"$aliases"
 }
 
@@ -475,18 +519,18 @@ EOF
   # somehow completion only works when it's sourced last, see finish
   echo "source $COMPLETION_FOLDER/kubectl" >"$HOME/.kubectl_aliases"
   echo 'alias kake="kustomize build --enable-helm . | kubectl apply -f -"' >>"$HOME/.kubectl_aliases"
-  kubectl_alias "kubectl" k
-  kubectl_alias "kubectl apply" ka
-  kubectl_alias "kubectl apply -k" kak
-  kubectl_alias "kubectl apply -f" kaf
-  kubectl_alias "kubectl delete" krm
-  kubectl_alias "kubectl delete --all" krma
-  kubectl_alias "kubectl delete -k" krmk
-  kubectl_alias "kubectl delete -f" krmf
-  kubectl_alias "kubectl get" kg
-  kubectl_alias "kubectl get pods" kgp
-  kubectl_alias "kubectl create ns" kcns
-  kubectl_alias "kubectl neat get" kng
+  kubectl_alias k ""
+  kubectl_alias ka apply
+  kubectl_alias kak "apply -k"
+  kubectl_alias kaf "apply -f"
+  kubectl_alias krm delete
+  kubectl_alias krma "delete --all"
+  kubectl_alias krmk "delete -k"
+  kubectl_alias krmf "delete -f"
+  kubectl_alias kg get
+  kubectl_alias kgp "get pods"
+  kubectl_alias kcns "create ns"
+  kubectl_alias kng "neat get"
 
   kubectl version --client
 }
@@ -1328,6 +1372,21 @@ vim.opt.clipboard = "unnamedplus"'
 
 }
 
+# Each harness reads the same Markdown from its own global instructions file.
+write_agents_md() {
+  [[ ${AGENTS_MD:-} =~ [^[:space:]] ]] || return 0
+
+  local target=$1 tmp
+  mkdir -p "${target%/*}"
+  tmp=$(mktemp "$target.XXXXXXXX")
+  printf '%s\n' "$AGENTS_MD" >"$tmp"
+  if [[ -f $target ]] && cmp -s "$tmp" "$target"; then
+    rm -f "$tmp"
+  else
+    mv -fT --backup=numbered "$tmp" "$target"
+  fi
+}
+
 function antigravity_install() {
   begin_install || return 0
   log_red "Installing antigravity"
@@ -1354,6 +1413,7 @@ function antigravity_install() {
   jq '. + {"editorMode": "vim"}' "$settings" >"$settings.tmp"
   mv -f "$settings.tmp" "$settings"
 
+  write_agents_md "$HOME/.gemini/GEMINI.md"
   agy --version
 }
 
@@ -1385,6 +1445,7 @@ export PATH="$PATH:$HOME/.local/bin"'
   fi
   add_to_profile codex "$profile"'
 alias co=codex'
+  write_agents_md "${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
   codex --version
 }
 
@@ -1933,6 +1994,7 @@ Pin-Priority: 500' >$PREFIX/etc/apt/preferences.d/opencode-bionic
     add_to_profile opencode 'export PATH="$HOME/.opencode/bin:$PATH"
 alias oco=opencode'
   fi
+  write_agents_md "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md"
   opencode --version
 }
 
@@ -1988,6 +2050,7 @@ $profile"
     add_to_profile claude "$profile"
   fi
 
+  write_agents_md "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
   claude --version
 }
 
@@ -2124,10 +2187,10 @@ git config --global core.filemode false
 alias gitwip="git add . && git commit -m wip && git pull --rebase && git push"
 alias gitgud='"'"'_gitgud() { args="$@" && git add . && git commit -m "$args" && git pull --rebase && git push ;}; _gitgud'"'
 alias gg=gitgud
-alias gwip=gitwip
-alias gc='git clone'
-alias gs='git status'
-alias gp='git pull'"
+alias gwip=gitwip"
+  git_alias gc clone
+  git_alias gs status
+  git_alias gp pull
 
   add_to_profile prompt 'WHITE=$(tput setaf 7)
 CYAN=$(tput setaf 3)
@@ -2257,6 +2320,9 @@ function finish() {
   # Replace the whole block so removing a server from ~/.workbench removes its alias too.
   if ((${#_ssh_aliases[@]})) || grep -qxF '#workbench_ssh_aliases' "$_bashrc"; then
     add_to_profile workbench_ssh_aliases "$(printf '%s\n' "${_ssh_aliases[@]}" | LC_ALL=C sort)"
+  fi
+  if ((${#_git_aliases[@]})) || grep -qxF '#workbench_git_aliases' "$_bashrc"; then
+    add_to_profile workbench_git_aliases "$(git_alias_profile)"
   fi
   # written by kubectl_install: missing if kubectl got deselected and was never installed before
   if [[ -f $HOME/.kubectl_aliases ]]; then
@@ -2441,12 +2507,18 @@ EOF
 custom_install() {
   :
   # ssh_alias server1 root@server.1.example.com
-  # kubectl_alias "kubectl get deployments" kgd
+  # git_alias gd diff
+  # kubectl_alias kgd "get deployments"
 
   # if [[ $PLATFORM == debian ]]; then
   #   as_root apt-get install -y strace
   # fi
 }
+
+#AGENTS_MD=$(cat <<'MARKDOWN'
+#example
+#MARKDOWN
+#)
 EOF
 }
 
@@ -2455,8 +2527,8 @@ confirm() {
   while true; do
     read -r -p "$1 [Y/n] (default: y) " answer || exit 1
     case ${answer,,} in
-      ''|y|yes) return 0 ;;
-      n|no) return 1 ;;
+    '' | y | yes) return 0 ;;
+    n | no) return 1 ;;
     esac
   done
 }
@@ -2531,7 +2603,7 @@ install_tools() {
   log_red "setup.sh finished successfully! Run 'source $HOME/.bashrc' or open a new bash shell to start using it."
 }
 
-if (( $# > 1 )) || [[ $# == 1 && $1 != --print-packages ]]; then
+if (($# > 1)) || [[ $# == 1 && $1 != --print-packages ]]; then
   echo "Usage: $0 [--print-packages]" >&2
   exit 1
 fi

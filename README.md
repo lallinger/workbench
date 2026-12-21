@@ -28,7 +28,18 @@ The Bitwarden component sources `~/.secure_vars` during setup and from `~/.bashr
 
 Use `ssh_alias NAME [USER@]HOST` inside `custom_install` to create SSH shortcuts. Rerun setup and open a new shell to apply additions, changes, or removals. If a name appears twice, the last definition wins.
 
+For Git and kubectl shortcuts, put the alias first and omit the executable: `git_alias gd diff` or `kubectl_alias kgp "get pod"`. Quote multi-word commands, including flags (`git_alias gds "diff --staged"`). Use `""` for the executable alone. These shortcuts support Bash tab completion and can override built-ins. Update existing `kubectl_alias` calls in `~/.workbench` to the new order before rerunning setup.
+
 By default, the Neovim installer replaces `~/.config/nvim` with a clone of `https://github.com/lallinger/neovim.git`. Set `NEOVIM_SOURCE_GIT` to use your own repository or `NEOVIM_NO_TOUCHY=true` to preserve an existing configuration. Keep these settings at the top level of `~/.workbench` because Neovim installs before `custom_install` runs.
+
+To share instructions across AI tools, uncomment the `AGENTS_MD` block below `custom_install`, add your Markdown, and rerun setup. Keep the quotes around `'MARKDOWN'` so Bash leaves backticks and `$` expressions intact. An empty or omitted `AGENTS_MD` leaves existing files untouched.
+
+Setup replaces the global instructions for each selected tool and saves a numbered backup (e.g. `AGENTS.md.~1~`) when the content changes. The default paths are:
+
+- Antigravity: `~/.gemini/GEMINI.md`
+- Codex: `~/.codex/AGENTS.md` (respects `CODEX_HOME`)
+- OpenCode: `~/.config/opencode/AGENTS.md` (respects `XDG_CONFIG_HOME`)
+- Claude Code: `~/.claude/CLAUDE.md` (respects `CLAUDE_CONFIG_DIR`)
 
 Component dependencies:
 
@@ -83,12 +94,20 @@ INSTALL_ONLY+=(
 
 custom_install() {
   ssh_alias server1 root@server.1.example.com
-  kubectl_alias "kubectl get deployments" kgd  # Tab-completes like the full command
+  git_alias gd diff
+  kubectl_alias kgd "get deployments"
 
   if [[ $PLATFORM == debian ]]; then
     as_root apt-get install -y strace
   fi
 }
+
+AGENTS_MD=$(cat <<'MARKDOWN'
+# Working agreements
+- Run the relevant tests before finishing a change.
+- Ask before adding a dependency.
+MARKDOWN
+)
 ```
 
 ## openSUSE MicroOS
