@@ -850,7 +850,6 @@ source $COMPLETION_FOLDER/docker
 complete -F __start_docker docker"
   if [[ $PLATFORM == debian ]]; then
     as_root systemctl enable --now docker
-    docker run --rm hello-world
   fi
   docker --version
 }
