@@ -2518,6 +2518,8 @@ custom_install() {
   # if [[ $PLATFORM == debian ]]; then
   #   as_root apt-get install -y strace
   # fi
+
+  # add_to_profile custom "export BLA=test"
 }
 
 #AGENTS_MD=$(cat <<'MARKDOWN'
